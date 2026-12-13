@@ -10,6 +10,13 @@ import {
   getRotatedFootprint,
   gridToWorldCenter,
 } from '../types';
+import {
+  buildCarouselColumbia,
+  buildFlightDeck,
+  buildGoldStriker,
+  buildRailBlazer,
+  buildStarTower,
+} from './GreatAmericaRides';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -444,13 +451,13 @@ function buildRollerCoaster(ctx: BuildContext): BuiltModelResult {
   addBox(station, 9.9, 0.14, 0.18, railGlow, 0, 5.28, 2.32, false, false);
   addBox(station, 9.9, 0.14, 0.18, ledMat, 0, 5.62, 2.32, false, false);
 
-  // Backlit "HYPERION" neon marquee mounted above station front
+  // Backlit "THE DEMON" neon marquee mounted above station front
   const marquee = createSignBoard(
     ctx,
-    'HYPERION',
-    'COASTAL HYPERCOASTER',
-    '#141826',
-    '#ff5e4d',
+    'THE DEMON',
+    'STEEL LOOPING COASTER',
+    '#1a0b0e',
+    '#ef4444',
     6.4,
     1.55
   );
@@ -639,7 +646,7 @@ function buildFerrisWheel(ctx: BuildContext): BuiltModelResult {
   addCylinder(root, 0.1, 0.1, 2.8, 8, steelMat, 2.9, 2.8, 4.4, true, true);
   addBox(root, 6.5, 0.24, 2.2, canopyMat, 0, 4.25, 4.0, true, true);
 
-  const sign = createSignBoard(ctx, 'SUNSET WHEEL', 'COASTAL OBSERVATION', '#161b2e', '#ff9e3d', 5.2, 1.3);
+  const sign = createSignBoard(ctx, 'BAY AREA WHEEL', 'SKYLINE OBSERVATION', '#161b2e', '#ff9e3d', 5.2, 1.3);
   sign.position.set(0, 5.15, 4.85);
   root.add(sign);
 
@@ -1007,7 +1014,7 @@ function buildDropTower(ctx: BuildContext): BuiltModelResult {
   // Front entrance arch + "SKY DROP" sign at +Z
   addCylinder(root, 0.12, 0.14, 3.8, 8, steelMat, -2.3, 2.0, 4.9, true, true);
   addCylinder(root, 0.12, 0.14, 3.8, 8, steelMat, 2.3, 2.0, 4.9, true, true);
-  const sign = createSignBoard(ctx, 'SKY DROP', '25M FREEFALL TOWER', '#0d1b2a', '#22d3c5', 4.6, 1.15);
+  const sign = createSignBoard(ctx, 'DROP TOWER', 'SCREAM ZONE • 224FT', '#0d1b2a', '#22d3c5', 4.8, 1.15);
   sign.position.set(0, 4.3, 4.95);
   root.add(sign);
 
@@ -1184,7 +1191,7 @@ function buildSwingRide(ctx: BuildContext): BuiltModelResult {
   // Entrance sign at +Z
   addCylinder(root, 0.09, 0.1, 3.6, 8, goldMat, -2.1, 1.95, 5.0, true, true);
   addCylinder(root, 0.09, 0.1, 3.6, 8, goldMat, 2.1, 1.95, 5.0, true, true);
-  const sign = createSignBoard(ctx, 'SOLAR SWINGER', 'WAVE CAROUSEL', '#0c1e35', '#38bdf8', 4.4, 1.05);
+  const sign = createSignBoard(ctx, 'CELEBRATION SWINGS', 'WAVE SWINGER', '#0c1e35', '#38bdf8', 4.6, 1.05);
   sign.position.set(0, 4.1, 5.05);
   root.add(sign);
 
@@ -2384,6 +2391,18 @@ export function createBuildingInstance(
 
   let built: BuiltModelResult;
   switch (data.typeId) {
+    case 'gold_striker':
+      built = buildGoldStriker(ctx);
+      break;
+    case 'flight_deck':
+      built = buildFlightDeck(ctx);
+      break;
+    case 'railblazer':
+      built = buildRailBlazer(ctx);
+      break;
+    case 'star_tower':
+      built = buildStarTower(ctx);
+      break;
     case 'roller_coaster':
       built = buildRollerCoaster(ctx);
       break;
@@ -2391,7 +2410,7 @@ export function createBuildingInstance(
       built = buildFerrisWheel(ctx);
       break;
     case 'carousel':
-      built = buildCarousel(ctx);
+      built = buildCarouselColumbia(ctx);
       break;
     case 'drop_tower':
       built = buildDropTower(ctx);
@@ -2497,6 +2516,14 @@ export function createBuildingInstance(
 
 function getApproxBuildingHeight(typeId: BuildingTypeId): number {
   switch (typeId) {
+    case 'gold_striker':
+      return 16.5;
+    case 'flight_deck':
+      return 17.5;
+    case 'railblazer':
+      return 16.0;
+    case 'star_tower':
+      return 29.5;
     case 'roller_coaster':
       return 16.5;
     case 'ferris_wheel':
@@ -2506,7 +2533,7 @@ function getApproxBuildingHeight(typeId: BuildingTypeId): number {
     case 'swing_ride':
       return 13.5;
     case 'carousel':
-      return 9.0;
+      return 12.8;
     case 'fountain':
       return 4.5;
     case 'palm_grove':

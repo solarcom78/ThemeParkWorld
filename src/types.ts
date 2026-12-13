@@ -12,6 +12,10 @@ export type BuildingCategory = 'ride' | 'food' | 'carnival' | 'path' | 'scenery'
 
 export type BuildingTypeId =
   | 'roller_coaster'
+  | 'gold_striker'
+  | 'flight_deck'
+  | 'railblazer'
+  | 'star_tower'
   | 'ferris_wheel'
   | 'carousel'
   | 'drop_tower'

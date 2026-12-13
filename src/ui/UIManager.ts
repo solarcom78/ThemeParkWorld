@@ -75,6 +75,14 @@ function formatMoney(amount: number): string {
 
 function getBuildingIconSVG(id: BuildingTypeId): string {
   switch (id) {
+    case 'gold_striker':
+      return `<svg viewBox="0 0 36 36" fill="none"><path d="M4 27C8 27 10 9 16 9C22 9 23 22 28 16C30 14 31 13 33 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M8 27V18M13 27V11M18 27V11M23 27V18M28 27V16M8 22L13 17M13 22L8 17M18 22L23 18M23 22L18 18" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.72" stroke-linecap="round"/><circle cx="16" cy="9" r="2.2" fill="#fbbf24"/></svg>`;
+    case 'flight_deck':
+      return `<svg viewBox="0 0 36 36" fill="none"><path d="M4 13C10 13 13 22 18 22C23 22 25 11 32 11" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M18 22V26M14 26H22" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round"/><path d="M5 30C9 28 13 32 18 30C23 28 27 32 31 30" stroke="#38bdf8" stroke-width="1.6" stroke-opacity="0.75" stroke-linecap="round"/></svg>`;
+    case 'railblazer':
+      return `<svg viewBox="0 0 36 36" fill="none"><path d="M4 26L14 9L22 22L32 11" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 29L13 22L18 29H8ZM22 29L27 21L32 29H22Z" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.65" stroke-linejoin="round"/></svg>`;
+    case 'star_tower':
+      return `<svg viewBox="0 0 36 36" fill="none"><path d="M18 8V31M11 31H25" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><rect x="9" y="15" width="18" height="5" rx="2.5" stroke="currentColor" stroke-width="2" fill="currentColor" fill-opacity="0.22"/><path d="M18 3.5L19.4 6.5L22.5 7L20.1 9.1L20.8 12.2L18 10.6L15.2 12.2L15.9 9.1L13.5 7L16.6 6.5L18 3.5Z" fill="#fde047"/></svg>`;
     case 'roller_coaster':
       return `<svg viewBox="0 0 36 36" fill="none"><path d="M4 27C9 27 10 10 16 10C22 10 22 23 27 18C29.5 15.5 31 12 33 12" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M9 27V19M16 27V10M24 27V20M31 27V13" stroke="currentColor" stroke-width="1.8" stroke-opacity="0.65" stroke-linecap="round"/><circle cx="16" cy="10" r="2.5" fill="#fbbf24"/></svg>`;
     case 'ferris_wheel':

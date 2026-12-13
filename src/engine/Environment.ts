@@ -1063,12 +1063,12 @@ export class EnvironmentManager {
     archNeonTubeBack.scale.set(0.95, 0.52, 1.0);
     archGroup.add(archNeonTubeBack);
 
-    // Illuminated double-sided billboard sign: "SOLAR COAST • THEMEPARK WORLD"
+    // Illuminated double-sided billboard sign: "GREAT AMERICA • SANTA CLARA"
     const signTex = this.textures.getSignTexture(
-      'SOLAR COAST • THEMEPARK WORLD',
-      'VICE BOARDWALK & RESORT',
+      'GREAT AMERICA • SANTA CLARA',
+      'CALIFORNIA THEMEPARK WORLD',
       '#111632',
-      '#ff7b52'
+      '#fbbf24'
     );
     const signBackingGeo = new THREE.BoxGeometry(12.6, 3.1, 0.65);
     const signBackingMat = new THREE.MeshStandardMaterial({

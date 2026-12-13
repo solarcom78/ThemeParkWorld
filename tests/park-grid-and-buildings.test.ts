@@ -179,7 +179,7 @@ describe('ParkGrid Placement, Collision, Pathfinding & Persistence', () => {
     const starter = createStarterParkLayout();
     grid.loadLayout(starter);
     expect(grid.getAllBuildings().length).toBe(starter.length);
-    expect(grid.getBuildingsByCategory('ride').length).toBe(5);
+    expect(grid.getBuildingsByCategory('ride').length).toBe(9);
     expect(grid.getBuildingsByCategory('food').length).toBe(3);
     expect(grid.getBuildingsByCategory('carnival').length).toBe(4);
 

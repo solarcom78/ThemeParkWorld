@@ -9,6 +9,10 @@ import { NPCManager } from '../src/entities/NPCManager';
 import { PlayController } from '../src/controllers/PlayController';
 
 const ALL_RIDE_IDS: BuildingTypeId[] = [
+  'gold_striker',
+  'flight_deck',
+  'railblazer',
+  'star_tower',
   'roller_coaster',
   'ferris_wheel',
   'carousel',
@@ -160,9 +164,15 @@ describe('All Rides — End-to-End Rideability Verification', () => {
       expect(totalSeatDistance, `${rideId} seat barely moved`).toBeGreaterThan(8);
       expect(maxThrill, `${rideId} thrill meter never engaged`).toBeGreaterThan(20);
 
-      if (rideId === 'roller_coaster') {
+      if (rideId === 'gold_striker' || rideId === 'flight_deck' || rideId === 'roller_coaster') {
         expect(maxY - minY).toBeGreaterThan(4);
         expect(maxX - minX).toBeGreaterThan(8);
+      } else if (rideId === 'railblazer') {
+        expect(maxY - minY).toBeGreaterThan(6);
+        expect(maxX - minX).toBeGreaterThan(8);
+      } else if (rideId === 'star_tower') {
+        expect(maxY - minY).toBeGreaterThan(12);
+        expect(maxX - minX).toBeGreaterThan(4);
       } else if (rideId === 'ferris_wheel') {
         expect(maxY - minY).toBeGreaterThan(8);
       } else if (rideId === 'carousel') {

@@ -14,7 +14,7 @@ import {
 } from '../types';
 import { createBuildingInstance } from './BuildingFactory';
 
-const STORAGE_KEY = 'themepark_world_layout_v1';
+const STORAGE_KEY = 'themepark_world_layout_v2';
 const PARK_WALK_LIMIT = 62; // Park walkable bounds [-62, 62]
 const COLLISION_INSET = 0.25; // Inset solid building AABBs slightly so walkways feel spacious
 const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;

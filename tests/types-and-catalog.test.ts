@@ -37,8 +37,8 @@ describe('Types & Grid Coordinate Math', () => {
 });
 
 describe('Building, Food, and Prize Catalog Integrity', () => {
-  it('defines all 19 catalog items with valid dimensions, costs, and metadata', () => {
-    expect(CATALOG_LIST.length).toBe(19);
+  it('defines all 23 catalog items with valid dimensions, costs, and metadata', () => {
+    expect(CATALOG_LIST.length).toBe(23);
     for (const item of CATALOG_LIST) {
       expect(CATALOG[item.id]).toBe(item);
       expect(item.width).toBeGreaterThanOrEqual(1);
@@ -52,9 +52,9 @@ describe('Building, Food, and Prize Catalog Integrity', () => {
     }
   });
 
-  it('marks all 5 rides as rideable with ticket income', () => {
+  it('marks all 9 Great America rides as rideable with ticket income', () => {
     const rides = CATALOG_LIST.filter((c) => c.category === 'ride');
-    expect(rides.length).toBe(5);
+    expect(rides.length).toBe(9);
     for (const r of rides) {
       expect(r.isRideable).toBe(true);
       expect(r.ticketIncome).toBeGreaterThan(0);
@@ -123,8 +123,12 @@ describe('Starter Park Layout Invariants', () => {
       }
     }
 
-    // Confirm starter park includes all 5 hero rides, all 3 food stalls, all 3 carnival games, and prize booth
+    // Confirm starter park includes all 9 Great America rides, 3 food stalls, 3 carnival games, prize booth & fountain
     const types = new Set(layout.map((b) => b.typeId));
+    expect(types.has('gold_striker')).toBe(true);
+    expect(types.has('flight_deck')).toBe(true);
+    expect(types.has('railblazer')).toBe(true);
+    expect(types.has('star_tower')).toBe(true);
     expect(types.has('roller_coaster')).toBe(true);
     expect(types.has('ferris_wheel')).toBe(true);
     expect(types.has('carousel')).toBe(true);
