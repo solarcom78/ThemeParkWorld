@@ -1,24 +1,41 @@
 import * as THREE from 'three';
 import {
   AnimatedBuildingInstance,
+  BackpackItem,
+  BuildTutorialStep,
   BuildingCategory,
   BuildingTypeId,
+  CELL_SIZE,
   FoodMenuItem,
+  GRID_SIZE,
   GameMode,
   GraphicsQuality,
   HeldItemType,
+  MAX_BACKPACK_SLOTS,
   NPCMinimapBlip,
   NPCRole,
   NearbyInteractable,
   PARK_HALF_SIZE,
+  PRIZE_TRADEBACK_RATIO,
   ParkEconomyState,
+  ParkFeedbackEntry,
+  ParkZoneId,
   PlayerState,
   PrizeItem,
   SixAxisState,
+  TimeClockState,
   TimeOfDay,
+  UserRole,
   WearablePrizeId,
+  getZoneAtWorld,
 } from '../types';
-import { CATALOG, CATALOG_LIST, PRIZE_CATALOG } from '../config/catalog';
+import {
+  CATALOG,
+  CATALOG_LIST,
+  PARK_ZONES,
+  PARK_ZONE_LIST,
+  PRIZE_CATALOG,
+} from '../config/catalog';
 
 export interface UICallbacks {
   onModeChange: (mode: GameMode) => void;
@@ -36,6 +53,18 @@ export interface UICallbacks {
   onToggleRideCamera: () => void;
   onExitRide: () => void;
   onOpenParkGuide?: () => void;
+  // ThemePark World v2 optional callbacks
+  onRoleChange?: (role: UserRole) => void;
+  onOpenEconomyGuide?: () => void;
+  onAutoTimeToggle?: () => void;
+  onOpenBackpack?: () => void;
+  onOpenFeedback?: () => void;
+  onOpenAdminFeedbackInbox?: () => void;
+  onEatHeldFood?: () => void;
+  onFastPassQueue?: () => void;
+  onLeaveQueue?: () => void;
+  onTutorialAction?: (action: 'skip' | 'next' | 'restart') => void;
+  onToggleTutorial?: () => void;
 }
 
 type DockTab = BuildingCategory | 'staff' | 'demolish';
@@ -53,12 +82,27 @@ const HELD_ITEM_LABELS: Record<HeldItemType, string> = {
   balloon: 'Park Balloon',
 };
 
+const FOOD_HELD_ITEMS: ReadonlySet<HeldItemType> = new Set<HeldItemType>([
+  'burger',
+  'fries',
+  'icecream',
+  'churro',
+  'smoothie',
+]);
+
 const PRIZE_CHIP_LABELS: Record<WearablePrizeId, string> = {
   neon_shades: 'Vice Shades',
-  golden_crown: 'Golden Crown',
   star_balloon: 'Star Balloon',
+  party_hat: 'Party Hat',
+  camera_strap: 'Retro Camera',
   plush_bear: 'Plush Bear',
+  plush_dino: 'Plush Dino',
+  cotton_crown: 'Candy Halo',
   speed_sneakers: 'Turbo +25%',
+  retro_headphones: 'Synth Phones',
+  vip_cape: 'VIP Cape',
+  golden_crown: 'Golden Crown',
+  express_charm: 'Express VIP',
 };
 
 const ROLE_META: Record<NPCRole, { label: string; color: string }> = {
@@ -69,8 +113,43 @@ const ROLE_META: Record<NPCRole, { label: string; color: string }> = {
   mascot: { label: 'PARK MASCOT', color: '#ff6b4a' },
 };
 
+const FEEDBACK_CATEGORIES: ParkFeedbackEntry['category'][] = [
+  'Rides',
+  'Food',
+  'Cleanliness',
+  'Carnival',
+  'General',
+];
+
+const RATING_LABELS: Record<number, string> = {
+  1: 'Needs Work',
+  2: 'Fair',
+  3: 'Good',
+  4: 'Great!',
+  5: 'Amazing!',
+};
+
 function formatMoney(amount: number): string {
   return `$${Math.round(amount).toLocaleString('en-US')}`;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatFeedbackTime(ts: number): string {
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 function getBuildingIconSVG(id: BuildingTypeId): string {
@@ -129,6 +208,7 @@ export class UIManager {
   private callbacks: UICallbacks;
 
   private mode: GameMode = 'build';
+  private userRole: UserRole = 'admin';
   private activeDockTab: DockTab = 'ride';
   private selectedTool: BuildingTypeId | 'demolish' | null = null;
   private sixAxisCollapsed = false;
@@ -149,6 +229,14 @@ export class UIManager {
   private lastChipsKey = '';
   private lastPromptKey = '';
   private lastRideBannerKey = '';
+  private lastQueueBannerKey = '';
+  private lastClockKey = '';
+  private lastBagCountKey = '';
+  private lastEatBtnKey = '';
+  private lastTutorialKey = '';
+  private tutorialVisible = false;
+  private activeZone: ParkZoneId | null = null;
+  private zonePulseTimer: number | null = null;
 
   // Root layer references
   private hudWrapper!: HTMLDivElement;
@@ -160,11 +248,15 @@ export class UIManager {
 
   // Header controls
   private modeBtns: Record<GameMode, HTMLButtonElement> = {} as Record<GameMode, HTMLButtonElement>;
+  private roleBtns: Record<UserRole, HTMLButtonElement> = {} as Record<UserRole, HTMLButtonElement>;
+  private buildLockBadgeEl!: HTMLElement;
   private todBtns: Record<TimeOfDay, HTMLButtonElement> = {} as Record<TimeOfDay, HTMLButtonElement>;
   private qualityBtns: Record<GraphicsQuality, HTMLButtonElement> = {} as Record<
     GraphicsQuality,
     HTMLButtonElement
   >;
+  private clockDisplayEl!: HTMLElement;
+  private clockAutoBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
 
   // Economy strip elements
@@ -184,18 +276,27 @@ export class UIManager {
   >;
   private axisSliderEls: Partial<Record<keyof SixAxisState, HTMLInputElement>> = {};
 
-  // Build dock elements
+  // Build dock & tutorial elements
   private dockTabBtns: Partial<Record<DockTab, HTMLButtonElement>> = {};
   private dockTrayEl!: HTMLDivElement;
+  private adminFeedbackBtn!: HTMLButtonElement;
+  private adminFeedbackCountEl!: HTMLElement;
+  private buildTutorialBtn!: HTMLButtonElement;
+  private tutorialCardEl!: HTMLDivElement;
 
   // Play HUD elements
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
+  private zonePillEl!: HTMLDivElement;
+  private zoneNameEl!: HTMLElement;
   private playCashEl!: HTMLElement;
   private playTicketsEl!: HTMLElement;
   private playEnergyFillEl!: HTMLElement;
   private playStaminaFillEl!: HTMLElement;
   private playChipsEl!: HTMLDivElement;
+  private playBagCountEl!: HTMLElement;
+  private playEatBtnEl!: HTMLButtonElement;
+  private playEatLabelEl!: HTMLElement;
   private promptEl!: HTMLDivElement;
   private promptTitleEl!: HTMLElement;
   private promptSubEl!: HTMLElement;
@@ -204,6 +305,10 @@ export class UIManager {
   private rideThrillFillEl!: HTMLElement;
   private rideThrillValEl!: HTMLElement;
   private rideCamBtnEl!: HTMLButtonElement;
+  private queueBannerEl!: HTMLDivElement;
+  private queueRideNameEl!: HTMLElement;
+  private queueMetaEl!: HTMLElement;
+  private queueFastPassBtn!: HTMLButtonElement;
 
   // Active modal tracking
   private modalOpen = false;
@@ -214,6 +319,7 @@ export class UIManager {
     this.root = root;
     this.callbacks = callbacks;
     this.mountHUD();
+    this.setUserRole('admin');
     this.setMode('build');
 
     window.addEventListener('keydown', (e) => {
@@ -241,6 +347,7 @@ export class UIManager {
           <button type="button" class="tpw-mode-pill is-active" data-mode="build">
             <span class="tpw-mode-icon">◈</span>
             <span>BUILD PARK</span>
+            <span class="tpw-lock-badge is-hidden" data-role-lock title="Admin Only">🔒</span>
           </button>
           <button type="button" class="tpw-mode-pill" data-mode="play">
             <span class="tpw-mode-icon">▶</span>
@@ -250,6 +357,17 @@ export class UIManager {
         </div>
 
         <div class="tpw-header-controls">
+          <div class="tpw-seg-group tpw-role-group" role="group" aria-label="User Role">
+            <button type="button" class="tpw-seg-btn is-active" data-role="admin" title="Park Administrator (Build, Staff &amp; Feedback Inbox)">Admin</button>
+            <button type="button" class="tpw-seg-btn" data-role="guest" title="Regular Player (Explore, Ride &amp; Play)">Player</button>
+          </div>
+
+          <div class="tpw-clock-pill" aria-label="Park Clock">
+            <span class="tpw-clock-dot"></span>
+            <span class="tpw-clock-text" data-clock="display">4:24 PM · Golden Sunset</span>
+            <button type="button" class="tpw-clock-auto is-active" data-action="auto-time" title="Toggle Automatic 24h Day/Night Cycle">Auto</button>
+          </div>
+
           <div class="tpw-seg-group" aria-label="Time of Day">
             <button type="button" class="tpw-seg-btn" data-tod="day">Day</button>
             <button type="button" class="tpw-seg-btn is-active" data-tod="golden">Golden</button>
@@ -257,9 +375,15 @@ export class UIManager {
           </div>
 
           <div class="tpw-seg-group" aria-label="Graphics Quality">
+            <button type="button" class="tpw-seg-btn" data-quality="perf">Perf</button>
             <button type="button" class="tpw-seg-btn" data-quality="high">High</button>
             <button type="button" class="tpw-seg-btn is-active" data-quality="ultra">Ultra</button>
           </div>
+
+          <button type="button" class="tpw-guide-btn" data-action="economy-guide" title="How to Earn &amp; Spend Money ($) and Tickets (🎟)">
+            <span class="tpw-guide-q">?</span>
+            <span>Guide</span>
+          </button>
 
           <button type="button" class="tpw-icon-btn" data-action="mute" title="Toggle Sound" aria-label="Toggle Sound">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -303,6 +427,9 @@ export class UIManager {
             <strong class="tpw-coral" data-eco="happy">85%</strong>
           </div>
         </section>
+
+        <!-- Left Floating Build Mode Tutorial Card -->
+        <aside class="tpw-tutorial-card is-hidden" aria-label="Build Mode Tutorial"></aside>
 
         <!-- Top-Right 6-Axis Camera Control Panel -->
         <aside class="tpw-sixaxis-panel">
@@ -369,6 +496,13 @@ export class UIManager {
               <button type="button" class="tpw-dock-tab tpw-dock-tab-danger" data-tab="demolish">Demolish</button>
             </div>
             <div class="tpw-dock-utils">
+              <button type="button" class="tpw-util-btn tpw-dock-feedback-btn" data-action="admin-feedback" title="Read Guest Park Feedback">
+                <span>★ Feedback</span>
+                <span class="tpw-dock-count" data-feedback-count>0</span>
+              </button>
+              <button type="button" class="tpw-util-btn tpw-util-accent" data-action="build-tutorial" title="Toggle Build Tutorial">
+                <span>? Tutorial</span>
+              </button>
               <button type="button" class="tpw-util-btn" data-action="rotate">
                 <span>Rotate</span><span class="tpw-keycap">R</span>
               </button>
@@ -401,23 +535,43 @@ export class UIManager {
               <div class="tpw-bar-track"><div class="tpw-bar-fill tpw-bar-stamina" data-play="stamina" style="width:100%"></div></div>
             </div>
           </div>
+          <div class="tpw-gta-actions">
+            <button type="button" class="tpw-gta-pill tpw-gta-bag-btn" data-action="open-backpack" title="Open Backpack [B]">
+              <span>🎒 Bag</span>
+              <span class="tpw-gta-pill-count" data-play="bag-count">0/${MAX_BACKPACK_SLOTS}</span>
+              <span class="tpw-keycap">B</span>
+            </button>
+            <button type="button" class="tpw-gta-pill tpw-gta-feedback-btn" data-action="open-feedback" title="Share Park Feedback (+$15 &amp; +5 🎟)">
+              <span>★ Feedback</span>
+            </button>
+          </div>
+          <button type="button" class="tpw-eat-btn is-hidden" data-action="eat-held-food" title="Consume Held Food/Drink [F]">
+            <span class="tpw-keycap">F</span>
+            <span data-play="eat-label">Eat Snack</span>
+          </button>
           <div class="tpw-gta-chips" data-play="chips"></div>
         </aside>
 
-        <!-- Bottom-Left Live Minimap Radar -->
-        <div class="tpw-minimap-frame">
-          <canvas class="tpw-minimap-canvas"></canvas>
-          <button type="button" class="tpw-minimap-tag" data-action="park-guide" style="pointer-events:auto;cursor:pointer;border:none;width:100%;display:flex;align-items:center;justify-content:space-between;padding:4px 10px;">
-            <span>SOLAR COAST RADAR</span>
-            <span style="color:#22d3c5;font-weight:700;">MAP [M]</span>
-          </button>
+        <!-- Bottom-Left Live Minimap Radar + Themed Zone Pill -->
+        <div class="tpw-minimap-wrap">
+          <div class="tpw-zone-pill" style="--zone-accent: ${PARK_ZONES.celebration_plaza.accentColor}">
+            <span class="tpw-zone-dot"></span>
+            <span class="tpw-zone-name" data-play="zone-name">CELEBRATION PLAZA</span>
+          </div>
+          <div class="tpw-minimap-frame">
+            <canvas class="tpw-minimap-canvas"></canvas>
+            <button type="button" class="tpw-minimap-tag" data-action="park-guide" style="pointer-events:auto;cursor:pointer;border:none;width:100%;display:flex;align-items:center;justify-content:space-between;padding:4px 10px;">
+              <span>SOLAR COAST RADAR</span>
+              <span style="color:#22d3c5;font-weight:700;">MAP [M]</span>
+            </button>
+          </div>
         </div>
 
         <!-- Active Ride HUD Banner -->
         <div class="tpw-ride-banner is-hidden">
           <div class="tpw-ride-head">
             <span class="tpw-ride-live">● ON RIDE</span>
-            <strong class="tpw-ride-name">Hyperion Coaster</strong>
+            <strong class="tpw-ride-name">Gold Rush Timber</strong>
           </div>
           <div class="tpw-thrill-row">
             <span class="tpw-thrill-lbl">THRILL</span>
@@ -436,6 +590,24 @@ export class UIManager {
           </div>
         </div>
 
+        <!-- Ride Queue Waiting HUD Banner -->
+        <div class="tpw-queue-banner is-hidden">
+          <div class="tpw-queue-head">
+            <span class="tpw-queue-live">⏳ IN LINE</span>
+            <strong class="tpw-queue-name">Gold Rush Timber</strong>
+          </div>
+          <div class="tpw-queue-meta">Position #1 of 3 · Est. wait ~8s</div>
+          <div class="tpw-queue-actions">
+            <button type="button" class="tpw-ride-btn tpw-queue-fastpass-btn" data-action="queue-fastpass">
+              <span>⚡ Fast Pass ($15)</span>
+            </button>
+            <button type="button" class="tpw-ride-btn tpw-ride-btn-exit" data-action="queue-leave">
+              <span>Leave Line</span>
+              <span class="tpw-keycap">Esc</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Contextual Interaction Prompt -->
         <div class="tpw-interact-prompt is-hidden">
           <span class="tpw-prompt-key">E</span>
@@ -450,11 +622,11 @@ export class UIManager {
 
         <!-- Bottom-Right Play Controls Legend -->
         <div class="tpw-play-legend">
-          <span>WASD Move</span>·<span>Shift Sprint</span>·<span>Mouse Look</span>·<span>E Interact</span>·<span>M Map</span>·<span>Tab Build</span>
+          <span>WASD Move</span>·<span>Shift Sprint</span>·<span>E Interact</span>·<span>F Eat</span>·<span>B Bag</span>·<span>M Map</span>·<span>Tab Build</span>
         </div>
       </div>
 
-      <!-- MODAL HOST (FOOD MENU / PRIZE SHOP) -->
+      <!-- MODAL HOST (FOOD MENU / PRIZE SHOP / BACKPACK / FEEDBACK / GUIDE) -->
       <div class="tpw-modal-host"></div>
     `;
 
@@ -469,10 +641,38 @@ export class UIManager {
     this.dialogueEl = wrapper.querySelector<HTMLDivElement>('.tpw-npc-dialogue')!;
 
     // Bind Header Controls
+    this.buildLockBadgeEl = wrapper.querySelector<HTMLElement>('[data-role-lock]')!;
     (['build', 'play'] as GameMode[]).forEach((m) => {
       const btn = wrapper.querySelector<HTMLButtonElement>(`[data-mode="${m}"]`)!;
       this.modeBtns[m] = btn;
-      btn.addEventListener('click', () => this.callbacks.onModeChange(m));
+      btn.addEventListener('click', () => {
+        if (m === 'build' && this.userRole === 'guest') {
+          this.showToast(
+            'Admin role required to edit the park — switch to Admin in the top bar!',
+            'gold'
+          );
+          return;
+        }
+        this.callbacks.onModeChange(m);
+      });
+    });
+
+    (['admin', 'guest'] as UserRole[]).forEach((role) => {
+      const btn = wrapper.querySelector<HTMLButtonElement>(`[data-role="${role}"]`)!;
+      this.roleBtns[role] = btn;
+      btn.addEventListener('click', () => {
+        if (this.callbacks.onRoleChange) {
+          this.callbacks.onRoleChange(role);
+        } else {
+          this.setUserRole(role);
+        }
+      });
+    });
+
+    this.clockDisplayEl = wrapper.querySelector<HTMLElement>('[data-clock="display"]')!;
+    this.clockAutoBtn = wrapper.querySelector<HTMLButtonElement>('[data-action="auto-time"]')!;
+    this.clockAutoBtn.addEventListener('click', () => {
+      this.callbacks.onAutoTimeToggle?.();
     });
 
     (['day', 'golden', 'night'] as TimeOfDay[]).forEach((tod) => {
@@ -481,10 +681,18 @@ export class UIManager {
       btn.addEventListener('click', () => this.callbacks.onTimeOfDayChange(tod));
     });
 
-    (['high', 'ultra'] as GraphicsQuality[]).forEach((q) => {
+    (['perf', 'high', 'ultra'] as GraphicsQuality[]).forEach((q) => {
       const btn = wrapper.querySelector<HTMLButtonElement>(`[data-quality="${q}"]`)!;
       this.qualityBtns[q] = btn;
       btn.addEventListener('click', () => this.callbacks.onQualityChange(q));
+    });
+
+    wrapper.querySelector('[data-action="economy-guide"]')?.addEventListener('click', () => {
+      if (this.callbacks.onOpenEconomyGuide) {
+        this.callbacks.onOpenEconomyGuide();
+      } else {
+        this.openEconomyGuide(this.userRole, () => {});
+      }
     });
 
     this.muteBtn = wrapper.querySelector<HTMLButtonElement>('[data-action="mute"]')!;
@@ -497,6 +705,9 @@ export class UIManager {
     this.ecoStaffEl = wrapper.querySelector('[data-eco="staff"]')!;
     this.ecoIncomeEl = wrapper.querySelector('[data-eco="income"]')!;
     this.ecoHappyEl = wrapper.querySelector('[data-eco="happy"]')!;
+
+    // Cache Build Tutorial card
+    this.tutorialCardEl = wrapper.querySelector<HTMLDivElement>('.tpw-tutorial-card')!;
 
     // Cache & bind 6-Axis panel
     this.sixAxisPanelEl = wrapper.querySelector<HTMLDivElement>('.tpw-sixaxis-panel')!;
@@ -554,6 +765,21 @@ export class UIManager {
       });
     });
 
+    this.adminFeedbackBtn = wrapper.querySelector<HTMLButtonElement>('[data-action="admin-feedback"]')!;
+    this.adminFeedbackCountEl = wrapper.querySelector<HTMLElement>('[data-feedback-count]')!;
+    this.adminFeedbackBtn.addEventListener('click', () => {
+      this.callbacks.onOpenAdminFeedbackInbox?.();
+    });
+
+    this.buildTutorialBtn = wrapper.querySelector<HTMLButtonElement>('[data-action="build-tutorial"]')!;
+    this.buildTutorialBtn.addEventListener('click', () => {
+      if (this.callbacks.onToggleTutorial) {
+        this.callbacks.onToggleTutorial();
+      } else {
+        this.callbacks.onTutorialAction?.(this.tutorialVisible ? 'skip' : 'restart');
+      }
+    });
+
     wrapper.querySelector('[data-action="rotate"]')?.addEventListener('click', () => {
       this.callbacks.onRotateBuild();
     });
@@ -573,6 +799,22 @@ export class UIManager {
     this.playEnergyFillEl = wrapper.querySelector('[data-play="energy"]')!;
     this.playStaminaFillEl = wrapper.querySelector('[data-play="stamina"]')!;
     this.playChipsEl = wrapper.querySelector<HTMLDivElement>('[data-play="chips"]')!;
+    this.playBagCountEl = wrapper.querySelector('[data-play="bag-count"]')!;
+    this.playEatBtnEl = wrapper.querySelector<HTMLButtonElement>('[data-action="eat-held-food"]')!;
+    this.playEatLabelEl = wrapper.querySelector('[data-play="eat-label"]')!;
+
+    wrapper.querySelector('[data-action="open-backpack"]')?.addEventListener('click', () => {
+      this.callbacks.onOpenBackpack?.();
+    });
+    wrapper.querySelector('[data-action="open-feedback"]')?.addEventListener('click', () => {
+      this.callbacks.onOpenFeedback?.();
+    });
+    this.playEatBtnEl.addEventListener('click', () => {
+      this.callbacks.onEatHeldFood?.();
+    });
+
+    this.zonePillEl = wrapper.querySelector<HTMLDivElement>('.tpw-zone-pill')!;
+    this.zoneNameEl = wrapper.querySelector('[data-play="zone-name"]')!;
 
     this.promptEl = wrapper.querySelector<HTMLDivElement>('.tpw-interact-prompt')!;
     this.promptTitleEl = wrapper.querySelector('.tpw-prompt-title')!;
@@ -588,6 +830,18 @@ export class UIManager {
     wrapper.querySelector('[data-action="ride-exit"]')?.addEventListener('click', () => {
       this.callbacks.onExitRide();
     });
+
+    this.queueBannerEl = wrapper.querySelector<HTMLDivElement>('.tpw-queue-banner')!;
+    this.queueRideNameEl = wrapper.querySelector('.tpw-queue-name')!;
+    this.queueMetaEl = wrapper.querySelector('.tpw-queue-meta')!;
+    this.queueFastPassBtn = wrapper.querySelector<HTMLButtonElement>('[data-action="queue-fastpass"]')!;
+    this.queueFastPassBtn.addEventListener('click', () => {
+      this.callbacks.onFastPassQueue?.();
+    });
+    wrapper.querySelector('[data-action="queue-leave"]')?.addEventListener('click', () => {
+      this.callbacks.onLeaveQueue?.();
+    });
+
     wrapper.querySelector('[data-action="park-guide"]')?.addEventListener('click', () => {
       this.callbacks.onOpenParkGuide?.();
     });
@@ -737,6 +991,37 @@ export class UIManager {
     this.playHudEl.classList.toggle('is-hidden', mode !== 'play');
   }
 
+  public setUserRole(role: UserRole): void {
+    this.userRole = role;
+    this.hudWrapper.dataset.role = role;
+    (['admin', 'guest'] as UserRole[]).forEach((r) => {
+      this.roleBtns[r].classList.toggle('is-active', r === role);
+    });
+
+    const isGuest = role === 'guest';
+    this.modeBtns.build.classList.toggle('is-locked', isGuest);
+    this.modeBtns.build.setAttribute('aria-disabled', String(isGuest));
+    this.modeBtns.build.title = isGuest
+      ? 'Admin Only — Switch role to Admin to build the park'
+      : 'Build Park (Admin Mode)';
+    this.buildLockBadgeEl.classList.toggle('is-hidden', !isGuest);
+
+    // Admin-only build dock actions
+    this.adminFeedbackBtn.classList.toggle('is-hidden', isGuest);
+    this.buildTutorialBtn.classList.toggle('is-hidden', isGuest);
+    if (isGuest) {
+      this.tutorialCardEl.classList.add('is-hidden');
+    } else if (this.tutorialVisible) {
+      this.tutorialCardEl.classList.remove('is-hidden');
+    }
+  }
+
+  public setFeedbackCount(count: number): void {
+    const safe = Math.max(0, Math.floor(count));
+    this.adminFeedbackCountEl.textContent = String(safe);
+    this.adminFeedbackBtn.classList.toggle('has-unread', safe > 0);
+  }
+
   public setSelectedTool(tool: BuildingTypeId | 'demolish' | null): void {
     this.selectedTool = tool;
     if (tool === 'demolish') {
@@ -770,8 +1055,20 @@ export class UIManager {
     });
   }
 
+  public updateTimeClock(clock: TimeClockState): void {
+    const key = `${clock.formattedTime}|${clock.periodLabel}|${clock.autoCycle}`;
+    if (key === this.lastClockKey) return;
+    this.lastClockKey = key;
+
+    this.clockDisplayEl.textContent = `${clock.formattedTime} · ${clock.periodLabel}`;
+    this.clockAutoBtn.classList.toggle('is-active', clock.autoCycle);
+    this.clockAutoBtn.title = clock.autoCycle
+      ? 'Auto 24h Day/Night Cycle: ON (Click to pause)'
+      : 'Auto 24h Day/Night Cycle: OFF (Click to resume)';
+  }
+
   public setQuality(q: GraphicsQuality): void {
-    (['high', 'ultra'] as GraphicsQuality[]).forEach((opt) => {
+    (['perf', 'high', 'ultra'] as GraphicsQuality[]).forEach((opt) => {
       this.qualityBtns[opt].classList.toggle('is-active', opt === q);
     });
   }
@@ -838,6 +1135,99 @@ export class UIManager {
     }
   }
 
+  public updateBuildTutorial(steps: BuildTutorialStep[], visible: boolean): void {
+    this.tutorialVisible = visible;
+    const shouldShow = visible && steps.length > 0 && this.userRole === 'admin';
+    this.tutorialCardEl.classList.toggle('is-hidden', !shouldShow);
+    this.buildTutorialBtn.classList.toggle('is-active', shouldShow);
+
+    if (!shouldShow) {
+      this.lastTutorialKey = '';
+      return;
+    }
+
+    const key = steps.map((s) => `${s.id}:${s.completed ? '1' : '0'}`).join('|');
+    if (key === this.lastTutorialKey) return;
+    this.lastTutorialKey = key;
+
+    const completedCount = steps.filter((s) => s.completed).length;
+    const activeIdx = steps.findIndex((s) => !s.completed);
+    const allDone = activeIdx === -1;
+    const currentStepNum = allDone ? steps.length : activeIdx + 1;
+    const pct = Math.round((completedCount / steps.length) * 100);
+
+    this.tutorialCardEl.innerHTML = `
+      <div class="tpw-tut-head">
+        <div>
+          <span class="tpw-tut-kicker">BUILD TUTORIAL</span>
+          <strong class="tpw-tut-progress-lbl">${allDone ? `All ${steps.length} Steps Complete!` : `Step ${currentStepNum} of ${steps.length}`}</strong>
+        </div>
+        <button type="button" class="tpw-tut-close" data-tutorial-action="skip" title="Hide Tutorial" aria-label="Hide Tutorial">&times;</button>
+      </div>
+      <div class="tpw-tut-bar">
+        <div class="tpw-tut-bar-fill" style="width:${pct}%"></div>
+      </div>
+      <ol class="tpw-tut-steps">
+        ${steps
+          .map((step, idx) => {
+            const isCurrent = idx === activeIdx;
+            const cls = step.completed ? 'is-done' : isCurrent ? 'is-active' : '';
+            return `
+              <li class="tpw-tut-step ${cls}">
+                <span class="tpw-tut-check">${step.completed ? '✓' : idx + 1}</span>
+                <div class="tpw-tut-copy">
+                  <div class="tpw-tut-title">${escapeHtml(step.title)}</div>
+                  ${isCurrent ? `<div class="tpw-tut-inst">${escapeHtml(step.instruction)}</div>` : ''}
+                </div>
+              </li>
+            `;
+          })
+          .join('')}
+      </ol>
+      <div class="tpw-tut-actions">
+        <button type="button" class="tpw-mini-btn" data-tutorial-action="skip">Skip</button>
+        ${
+          !allDone
+            ? `<button type="button" class="tpw-mini-btn tpw-mini-btn-accent" data-tutorial-action="next">Next Step</button>`
+            : ''
+        }
+        <button type="button" class="tpw-mini-btn" data-tutorial-action="restart">Replay</button>
+      </div>
+    `;
+
+    this.tutorialCardEl.querySelectorAll<HTMLButtonElement>('[data-tutorial-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.tutorialAction as 'skip' | 'next' | 'restart';
+        this.callbacks.onTutorialAction?.(action);
+      });
+    });
+  }
+
+  private updateZoneDisplay(zone: ParkZoneId): void {
+    const meta = PARK_ZONES[zone];
+    if (!meta) return;
+    if (this.activeZone === zone) return;
+
+    const hadPrev = this.activeZone !== null;
+    this.activeZone = zone;
+    this.zonePillEl.style.setProperty('--zone-accent', meta.accentColor);
+    this.zoneNameEl.textContent = meta.name.toUpperCase();
+
+    if (hadPrev) {
+      this.zonePillEl.classList.remove('is-entering');
+      // Force reflow so rapid zone crossings re-trigger pulse smoothly
+      void this.zonePillEl.offsetWidth;
+      this.zonePillEl.classList.add('is-entering');
+      if (this.zonePulseTimer !== null) {
+        window.clearTimeout(this.zonePulseTimer);
+      }
+      this.zonePulseTimer = window.setTimeout(() => {
+        this.zonePillEl.classList.remove('is-entering');
+        this.zonePulseTimer = null;
+      }, 1100);
+    }
+  }
+
   public updatePlayHUD(
     player: PlayerState,
     interactable: NearbyInteractable | null,
@@ -848,6 +1238,34 @@ export class UIManager {
     const staminaPct = Math.max(0, Math.min(100, player.stamina));
     this.playEnergyFillEl.style.width = `${energyPct.toFixed(1)}%`;
     this.playStaminaFillEl.style.width = `${staminaPct.toFixed(1)}%`;
+
+    // Backpack slot counter
+    const bagCount = player.backpack ? player.backpack.length : 0;
+    const maxSlots = player.maxBackpackSlots ?? MAX_BACKPACK_SLOTS;
+    const bagKey = `${bagCount}/${maxSlots}`;
+    if (bagKey !== this.lastBagCountKey) {
+      this.lastBagCountKey = bagKey;
+      this.playBagCountEl.textContent = bagKey;
+      this.playBagCountEl.classList.toggle('is-full', bagCount >= maxSlots);
+    }
+
+    // Quick Eat button ([F] Eat <Food>) when holding a food/drink item
+    const hasFood = FOOD_HELD_ITEMS.has(player.heldItem);
+    const eatKey = hasFood ? player.heldItem : 'none';
+    if (eatKey !== this.lastEatBtnKey) {
+      this.lastEatBtnKey = eatKey;
+      if (hasFood) {
+        this.playEatLabelEl.textContent = `Eat ${HELD_ITEM_LABELS[player.heldItem]}`;
+        this.playEatBtnEl.classList.remove('is-hidden');
+      } else {
+        this.playEatBtnEl.classList.add('is-hidden');
+      }
+    }
+
+    // Themed park zone pill
+    if (player.currentZone) {
+      this.updateZoneDisplay(player.currentZone);
+    }
 
     // Held food & equipped prize chips (diffed to avoid per-frame DOM churn)
     const chipsKey = `${player.heldItem}|${player.equippedPrizes.join(',')}`;
@@ -865,11 +1283,14 @@ export class UIManager {
       this.playChipsEl.innerHTML = chips.join('');
     }
 
-    // Active Ride Banner vs Contextual Interaction Prompt
+    // Active Ride Banner vs Ride Queue Banner vs Contextual Interaction Prompt
+    const queue = player.queueStatus ?? null;
     if (ridingName) {
       this.rideBannerEl.classList.remove('is-hidden');
+      this.queueBannerEl.classList.add('is-hidden');
       this.promptEl.classList.add('is-hidden');
       this.lastPromptKey = '';
+      this.lastQueueBannerKey = '';
 
       const thrill = Math.max(0, Math.min(100, Math.round(player.rideThrill)));
       const camLabel =
@@ -883,9 +1304,26 @@ export class UIManager {
         const lblEl = this.rideCamBtnEl.querySelector('[data-ride-cam-label]');
         if (lblEl) lblEl.textContent = camLabel;
       }
+    } else if (queue) {
+      this.rideBannerEl.classList.add('is-hidden');
+      this.promptEl.classList.add('is-hidden');
+      this.queueBannerEl.classList.remove('is-hidden');
+      this.lastRideBannerKey = '';
+      this.lastPromptKey = '';
+
+      const waitSec = Math.max(1, Math.ceil(queue.estWaitSeconds));
+      const qKey = `${queue.buildingUid}|${queue.rideName}|${queue.positionInLine}|${queue.totalInLine}|${waitSec}|${queue.fastPassCost}`;
+      if (qKey !== this.lastQueueBannerKey) {
+        this.lastQueueBannerKey = qKey;
+        this.queueRideNameEl.textContent = queue.rideName;
+        this.queueMetaEl.textContent = `Position #${queue.positionInLine} of ${queue.totalInLine} · Est. wait ~${waitSec}s`;
+        this.queueFastPassBtn.innerHTML = `<span>⚡ Fast Pass (${formatMoney(queue.fastPassCost)})</span>`;
+      }
     } else {
       this.rideBannerEl.classList.add('is-hidden');
+      this.queueBannerEl.classList.add('is-hidden');
       this.lastRideBannerKey = '';
+      this.lastQueueBannerKey = '';
 
       if (interactable && !this.modalOpen) {
         const key = `${interactable.id}|${interactable.label}|${interactable.sublabel}`;
@@ -909,6 +1347,9 @@ export class UIManager {
     blips: NPCMinimapBlip[]
   ): void {
     if (this.mode !== 'play') return;
+
+    // Keep themed zone pill in sync with player world position
+    this.updateZoneDisplay(getZoneAtWorld(playerPos.x, playerPos.z));
 
     const ctx = this.minimapCtx;
     const w = MINIMAP_W;
@@ -948,6 +1389,29 @@ export class UIManager {
     // Lush park turf base
     ctx.fillStyle = '#152524';
     ctx.fillRect(ox - parkPx, oz - parkPx, parkPx * 2, parkPx * 2);
+
+    // Subtle translucent themed zone region overlays
+    for (const zone of PARK_ZONE_LIST) {
+      const b = zone.bounds;
+      const wx1 = (b.minGx - GRID_SIZE * 0.5) * CELL_SIZE;
+      const wz1 = (b.minGz - GRID_SIZE * 0.5) * CELL_SIZE;
+      const ww = (b.maxGx - b.minGx + 1) * CELL_SIZE;
+      const wd = (b.maxGz - b.minGz + 1) * CELL_SIZE;
+      const rx1 = ox + wx1 * scale;
+      const rz1 = oz + wz1 * scale;
+      const rw = ww * scale;
+      const rd = wd * scale;
+
+      ctx.fillStyle = zone.accentColor;
+      ctx.globalAlpha = 0.13;
+      ctx.fillRect(rx1, rz1, rw, rd);
+
+      ctx.strokeStyle = zone.accentColor;
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx1 + 0.5, rz1 + 0.5, rw - 1, rd - 1);
+    }
+    ctx.globalAlpha = 1;
 
     // Subtle tactical grid lines every 16m
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
@@ -1094,33 +1558,303 @@ export class UIManager {
     if (cb) cb();
   }
 
-  public openFoodMenu(
-    buildingName: string,
-    menu: FoodMenuItem[],
-    playerCash: number,
-    onOrder: (item: FoodMenuItem) => void,
+  public openEconomyGuide(role: UserRole, onClose: () => void): void {
+    this.modalHostEl.innerHTML = '';
+    this.modalOpen = true;
+    this.activeModalCloseCb = onClose;
+
+    const isAdmin = role === 'admin';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'tpw-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="tpw-modal-card tpw-guide-modal">
+        <div class="tpw-modal-head">
+          <div>
+            <span class="tpw-modal-kicker tpw-kicker-teal">PARK HANDBOOK · ${isAdmin ? 'PARK ADMINISTRATOR' : 'REGULAR PLAYER'}</span>
+            <h2 class="tpw-modal-title">How to Earn &amp; Spend Money ($) &amp; Tickets (🎟)</h2>
+          </div>
+          <button type="button" class="tpw-modal-close" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="tpw-guide-body">
+          <div class="tpw-guide-role-banner ${isAdmin ? 'is-admin' : 'is-guest'}">
+            <strong>${isAdmin ? '◈ Administrator Mode Active' : '▶ Regular Player Mode Active'}</strong>
+            <span>${
+              isAdmin
+                ? 'Full access to Build Park, Staff Hiring, Build Tutorial & Guest Feedback Inbox — plus you can Walk & Play anytime!'
+                : 'Explore all 4 themed zones, ride coasters, play carnival games & leave feedback! Switch to Admin in the top bar to edit the park.'
+            }</span>
+          </div>
+
+          <div class="tpw-guide-grid">
+            <section class="tpw-guide-section" style="--guide-accent: #34d399">
+              <div class="tpw-guide-sec-head">
+                <span class="tpw-guide-icon">$</span>
+                <h3>How to Earn Money ($)</h3>
+              </div>
+              <ul class="tpw-guide-list">
+                <li><strong>Ride Attractions:</strong> Earn a <em>+$6–$12</em> fan bonus whenever you complete a coaster or ride.</li>
+                <li><strong>Submit Park Feedback:</strong> Tap <em>★ Feedback</em> in Play Mode for a <em>+$15</em> (+5 🎟) thank-you bonus!</li>
+                <li><strong>Carnival Bonus Payouts:</strong> High-scoring midway rounds award bonus spending cash.</li>
+                <li><strong>Admin Guest Revenue:</strong> In Admin mode, park guests pay admission, ride tickets &amp; cafe sales into your Park Treasury.</li>
+              </ul>
+            </section>
+
+            <section class="tpw-guide-section" style="--guide-accent: #fbbf24">
+              <div class="tpw-guide-sec-head">
+                <span class="tpw-guide-icon">🎟</span>
+                <h3>How to Earn Coupons / Tickets (🎟)</h3>
+              </div>
+              <ul class="tpw-guide-list">
+                <li><strong>Carnival Mini-Games:</strong> Play <em>Neon Ring Toss</em>, <em>Balloon Pop Blitz</em> &amp; <em>Starlight Gallery</em> for huge ticket streaks!</li>
+                <li><strong>Complete Rides:</strong> Collect <em>+5–10 🎟</em> each time you finish an attraction ride.</li>
+                <li><strong>Prize Trade-Back:</strong> Trade unwanted Backpack prizes back at the <em>Grand Prize Exchange</em> for a <em>20% ticket refund</em>.</li>
+              </ul>
+            </section>
+
+            <section class="tpw-guide-section tpw-guide-section-wide" style="--guide-accent: #ff6b4a">
+              <div class="tpw-guide-sec-head">
+                <span class="tpw-guide-icon">★</span>
+                <h3>How to Spend Them</h3>
+              </div>
+              <div class="tpw-guide-spend-row">
+                <div class="tpw-guide-spend-card">
+                  <strong class="tpw-emerald">Spend Money ($)</strong>
+                  <p>Order Cafe burgers, gelato &amp; smoothies straight into your <strong>8-slot Backpack</strong> (press <code>[F]</code> or open <code>[B]</code> to eat/drink for Energy!) or buy <strong>Fast-Pass ($15)</strong> to skip ride queues immediately.</p>
+                </div>
+                <div class="tpw-guide-spend-card">
+                  <strong class="tpw-gold">Spend Tickets (🎟)</strong>
+                  <p>Redeem <strong>12 wearables, plushies &amp; VIP perks</strong> at the <em>Grand Prize Exchange</em> — including <em>Turbo Sneakers (+25% speed)</em> and the <em>Fast-Pass Express Charm</em>!</p>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div class="tpw-modal-foot">
+          <span>Shortcuts: [B] Backpack · [F] Eat · [M] Park Map · [Tab] Build / Play</span>
+          <button type="button" class="tpw-btn tpw-btn-primary" data-action="close">Got It!</button>
+        </div>
+      </div>
+    `;
+
+    backdrop.querySelector('.tpw-modal-close')?.addEventListener('click', () => {
+      this.closeActiveModal();
+    });
+    backdrop.querySelector('[data-action="close"]')?.addEventListener('click', () => {
+      this.closeActiveModal();
+    });
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeActiveModal();
+    });
+
+    this.modalHostEl.appendChild(backdrop);
+  }
+
+  public openBackpack(
+    items: BackpackItem[],
+    maxSlots: number,
+    equippedPrizes: WearablePrizeId[],
+    onEatFood: (uid: string) => void,
+    onTogglePrize: (prizeId: WearablePrizeId) => void,
     onClose: () => void
   ): void {
     this.modalHostEl.innerHTML = '';
     this.modalOpen = true;
     this.activeModalCloseCb = onClose;
 
-    let currentCash = playerCash;
+    const currentItems = items.slice();
+    const equipped = new Set<WearablePrizeId>(equippedPrizes);
+    const capacity = Math.max(1, maxSlots || MAX_BACKPACK_SLOTS);
 
     const backdrop = document.createElement('div');
     backdrop.className = 'tpw-modal-backdrop';
 
     const renderContent = (): void => {
+      const used = currentItems.length;
+      const pct = Math.min(100, Math.round((used / capacity) * 100));
+      const foods = currentItems.filter(
+        (it): it is Extract<BackpackItem, { kind: 'food' }> => it.kind === 'food'
+      );
+      const prizes = currentItems.filter(
+        (it): it is Extract<BackpackItem, { kind: 'prize' }> => it.kind === 'prize'
+      );
+
+      backdrop.innerHTML = `
+        <div class="tpw-modal-card tpw-backpack-modal">
+          <div class="tpw-modal-head">
+            <div>
+              <span class="tpw-modal-kicker tpw-kicker-teal">PLAYER INVENTORY</span>
+              <h2 class="tpw-modal-title">Park Backpack</h2>
+            </div>
+            <div class="tpw-modal-wallet">
+              <span class="tpw-wallet-lbl">CAPACITY</span>
+              <strong class="${used >= capacity ? 'tpw-coral' : 'tpw-teal'}">${used} / ${capacity} Slots Used</strong>
+            </div>
+            <button type="button" class="tpw-modal-close" aria-label="Close">&times;</button>
+          </div>
+
+          <div class="tpw-bag-meter-wrap">
+            <div class="tpw-bag-meter">
+              <div class="tpw-bag-meter-fill ${used >= capacity ? 'is-full' : ''}" style="width:${pct}%"></div>
+            </div>
+            <span class="tpw-bag-meter-label">${used} / ${capacity} Slots Used</span>
+          </div>
+
+          <div class="tpw-bag-body">
+            ${
+              used === 0
+                ? `<div class="tpw-empty-state">
+                    <strong>Your Backpack is empty!</strong>
+                    <p>Order snacks &amp; drinks from Cafe stalls or redeem wearables at the Grand Prize Exchange.</p>
+                  </div>`
+                : `
+                  ${
+                    foods.length > 0
+                      ? `<div class="tpw-bag-section">
+                          <div class="tpw-bag-section-title">FOOD &amp; DRINKS (${foods.length})</div>
+                          <div class="tpw-bag-list">
+                            ${foods
+                              .map(
+                                (food) => `
+                                <div class="tpw-bag-item" style="--item-accent: ${food.accentColor}">
+                                  <div class="tpw-bag-item-info">
+                                    <div class="tpw-menu-name">🍽 ${escapeHtml(food.name)}</div>
+                                    <div class="tpw-menu-meta">+${food.energyRestore} Energy · Frees 1 Backpack slot</div>
+                                  </div>
+                                  <button type="button" class="tpw-btn tpw-btn-primary" data-bag-eat="${escapeHtml(food.uid)}">
+                                    Eat / Drink (+${food.energyRestore} ENG)
+                                  </button>
+                                </div>
+                              `
+                              )
+                              .join('')}
+                          </div>
+                        </div>`
+                      : ''
+                  }
+                  ${
+                    prizes.length > 0
+                      ? `<div class="tpw-bag-section">
+                          <div class="tpw-bag-section-title">REDEEMED PRIZES (${prizes.length})</div>
+                          <div class="tpw-bag-note">Visit Grand Prize Exchange to trade back for 20% tickets</div>
+                          <div class="tpw-bag-list">
+                            ${prizes
+                              .map((prize) => {
+                                const isEq = equipped.has(prize.prizeId);
+                                return `
+                                  <div class="tpw-bag-item ${isEq ? 'is-equipped' : ''}" style="--item-accent: ${prize.accentColor}">
+                                    <div class="tpw-bag-item-info">
+                                      <div class="tpw-menu-name">★ ${escapeHtml(prize.name)}</div>
+                                      <div class="tpw-menu-meta">${isEq ? 'Currently Equipped on Avatar' : 'Stored in Backpack'} · Value 🎟 ${prize.ticketCost}</div>
+                                    </div>
+                                    <button type="button" class="tpw-btn ${isEq ? 'tpw-btn-teal' : 'tpw-btn-ghost'}" data-bag-prize="${prize.prizeId}">
+                                      ${isEq ? 'Unequip' : 'Equip'}
+                                    </button>
+                                  </div>
+                                `;
+                              })
+                              .join('')}
+                          </div>
+                        </div>`
+                      : ''
+                  }
+                `
+            }
+          </div>
+
+          <div class="tpw-modal-foot">
+            <span>Tip: Press [F] anytime while walking to consume your held food or drink!</span>
+            <button type="button" class="tpw-btn tpw-btn-ghost" data-action="close">Close</button>
+          </div>
+        </div>
+      `;
+
+      backdrop.querySelector('.tpw-modal-close')?.addEventListener('click', () => {
+        this.closeActiveModal();
+      });
+      backdrop.querySelector('[data-action="close"]')?.addEventListener('click', () => {
+        this.closeActiveModal();
+      });
+
+      backdrop.querySelectorAll<HTMLButtonElement>('[data-bag-eat]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const uid = btn.dataset.bagEat;
+          if (!uid) return;
+          const idx = currentItems.findIndex((it) => it.uid === uid);
+          if (idx !== -1) currentItems.splice(idx, 1);
+          onEatFood(uid);
+          if (this.modalOpen && this.modalHostEl.contains(backdrop)) {
+            renderContent();
+          }
+        });
+      });
+
+      backdrop.querySelectorAll<HTMLButtonElement>('[data-bag-prize]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prizeId = btn.dataset.bagPrize as WearablePrizeId | undefined;
+          if (!prizeId) return;
+          if (equipped.has(prizeId)) equipped.delete(prizeId);
+          else equipped.add(prizeId);
+          onTogglePrize(prizeId);
+          if (this.modalOpen && this.modalHostEl.contains(backdrop)) {
+            renderContent();
+          }
+        });
+      });
+    };
+
+    renderContent();
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeActiveModal();
+    });
+
+    this.modalHostEl.appendChild(backdrop);
+  }
+
+  public openFoodMenu(
+    buildingName: string,
+    menu: FoodMenuItem[],
+    playerCash: number,
+    onOrder: (item: FoodMenuItem) => void,
+    onClose: () => void,
+    backpackCount?: number,
+    maxBackpackSlots?: number
+  ): void {
+    this.modalHostEl.innerHTML = '';
+    this.modalOpen = true;
+    this.activeModalCloseCb = onClose;
+
+    let currentCash = playerCash;
+    let currentBag = backpackCount;
+    const maxSlots = maxBackpackSlots ?? MAX_BACKPACK_SLOTS;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'tpw-modal-backdrop';
+
+    const renderContent = (): void => {
+      const bagFull = currentBag !== undefined && currentBag >= maxSlots;
       backdrop.innerHTML = `
         <div class="tpw-modal-card">
           <div class="tpw-modal-head">
             <div>
               <span class="tpw-modal-kicker">FOOD &amp; DRINK STALL</span>
-              <h2 class="tpw-modal-title">${buildingName}</h2>
+              <h2 class="tpw-modal-title">${escapeHtml(buildingName)}</h2>
             </div>
-            <div class="tpw-modal-wallet">
-              <span class="tpw-wallet-lbl">YOUR CASH</span>
-              <strong class="tpw-emerald">${formatMoney(currentCash)}</strong>
+            <div class="tpw-modal-wallets">
+              ${
+                currentBag !== undefined
+                  ? `<div class="tpw-modal-wallet">
+                      <span class="tpw-wallet-lbl">BACKPACK</span>
+                      <strong class="${bagFull ? 'tpw-coral' : 'tpw-teal'}">${currentBag}/${maxSlots}</strong>
+                    </div>`
+                  : ''
+              }
+              <div class="tpw-modal-wallet">
+                <span class="tpw-wallet-lbl">YOUR CASH</span>
+                <strong class="tpw-emerald">${formatMoney(currentCash)}</strong>
+              </div>
             </div>
             <button type="button" class="tpw-modal-close" aria-label="Close">&times;</button>
           </div>
@@ -1129,20 +1863,21 @@ export class UIManager {
             ${menu
               .map((item, i) => {
                 const canAfford = currentCash >= item.price;
+                const canOrder = canAfford && !bagFull;
                 return `
                   <div class="tpw-menu-item" style="--item-accent: ${item.accentColor}">
                     <div class="tpw-menu-info">
-                      <div class="tpw-menu-name">${item.name}</div>
-                      <div class="tpw-menu-desc">${item.description}</div>
-                      <div class="tpw-menu-meta">+${item.energyRestore} Energy · Held Snack</div>
+                      <div class="tpw-menu-name">${escapeHtml(item.name)}</div>
+                      <div class="tpw-menu-desc">${escapeHtml(item.description)}</div>
+                      <div class="tpw-menu-meta">+${item.energyRestore} Energy · Held &amp; Stored in Backpack</div>
                     </div>
                     <button
                       type="button"
-                      class="tpw-btn ${canAfford ? 'tpw-btn-primary' : 'tpw-btn-disabled'}"
+                      class="tpw-btn ${canOrder ? 'tpw-btn-primary' : 'tpw-btn-disabled'}"
                       data-order-idx="${i}"
-                      ${canAfford ? '' : 'disabled'}
+                      ${canOrder ? '' : 'disabled'}
                     >
-                      Order · ${formatMoney(item.price)}
+                      ${bagFull ? 'Bag Full' : `Order · ${formatMoney(item.price)}`}
                     </button>
                   </div>
                 `;
@@ -1151,7 +1886,7 @@ export class UIManager {
           </div>
 
           <div class="tpw-modal-foot">
-            <span>Freshly prepared snacks restore sprint energy right away.</span>
+            <span>Snacks go into your Backpack — press [F] or open [B] to eat &amp; restore energy!</span>
             <button type="button" class="tpw-btn tpw-btn-ghost" data-action="close">Done</button>
           </div>
         </div>
@@ -1169,7 +1904,9 @@ export class UIManager {
           const idx = Number(btn.dataset.orderIdx);
           const item = menu[idx];
           if (!item || currentCash < item.price) return;
+          if (currentBag !== undefined && currentBag >= maxSlots) return;
           currentCash -= item.price;
+          if (currentBag !== undefined) currentBag += 1;
           onOrder(item);
           // Re-render only if modal is still open (in case onOrder closed it)
           if (this.modalOpen && this.modalHostEl.contains(backdrop)) {
@@ -1193,7 +1930,10 @@ export class UIManager {
     ownedPrizes: WearablePrizeId[],
     equippedPrizes: WearablePrizeId[],
     onBuyOrToggle: (prize: PrizeItem) => void,
-    onClose: () => void
+    onClose: () => void,
+    backpackCount?: number,
+    maxBackpackSlots?: number,
+    onTradeBack?: (prize: PrizeItem) => void
   ): void {
     this.modalHostEl.innerHTML = '';
     this.modalOpen = true;
@@ -1202,21 +1942,31 @@ export class UIManager {
     let currentTickets = tickets;
     const owned = new Set<WearablePrizeId>(ownedPrizes);
     const equipped = new Set<WearablePrizeId>(equippedPrizes);
+    const enforceBagCap = backpackCount !== undefined;
+    let currentBagCount = backpackCount ?? owned.size;
+    const maxSlots = maxBackpackSlots ?? MAX_BACKPACK_SLOTS;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'tpw-modal-backdrop';
 
     const renderContent = (): void => {
+      const bagFull = enforceBagCap && currentBagCount >= maxSlots;
       backdrop.innerHTML = `
         <div class="tpw-modal-card tpw-prize-modal">
           <div class="tpw-modal-head">
             <div>
-              <span class="tpw-modal-kicker tpw-kicker-gold">CARNIVAL REDEMPTION</span>
+              <span class="tpw-modal-kicker tpw-kicker-gold">CARNIVAL REDEMPTION · 12 PRIZES</span>
               <h2 class="tpw-modal-title">Grand Prize Exchange</h2>
             </div>
-            <div class="tpw-modal-wallet">
-              <span class="tpw-wallet-lbl">YOUR TICKETS</span>
-              <strong class="tpw-gold">🎟 ${Math.round(currentTickets)}</strong>
+            <div class="tpw-modal-wallets">
+              <div class="tpw-modal-wallet">
+                <span class="tpw-wallet-lbl">BACKPACK</span>
+                <strong class="${bagFull ? 'tpw-coral' : 'tpw-teal'}" data-prize-bag>${currentBagCount}/${maxSlots}</strong>
+              </div>
+              <div class="tpw-modal-wallet">
+                <span class="tpw-wallet-lbl">YOUR TICKETS</span>
+                <strong class="tpw-gold">🎟 ${Math.round(currentTickets)}</strong>
+              </div>
             </div>
             <button type="button" class="tpw-modal-close" aria-label="Close">&times;</button>
           </div>
@@ -1226,16 +1976,21 @@ export class UIManager {
               const isOwned = owned.has(prize.id);
               const isEquipped = equipped.has(prize.id);
               const canAfford = currentTickets >= prize.ticketCost;
+              const canRedeem = canAfford && !bagFull;
+              const refund = Math.max(1, Math.round(prize.ticketCost * PRIZE_TRADEBACK_RATIO));
+
               const btnLabel = isOwned
                 ? isEquipped
                   ? 'Equipped ✓'
                   : 'Equip Prize'
-                : `Redeem · 🎟 ${prize.ticketCost}`;
+                : bagFull
+                  ? `Bag Full (${currentBagCount}/${maxSlots})`
+                  : `Redeem · 🎟 ${prize.ticketCost}`;
               const btnClass = isOwned
                 ? isEquipped
                   ? 'tpw-btn-teal'
                   : 'tpw-btn-ghost'
-                : canAfford
+                : canRedeem
                   ? 'tpw-btn-gold'
                   : 'tpw-btn-disabled';
 
@@ -1243,24 +1998,38 @@ export class UIManager {
                 <div class="tpw-prize-card ${isEquipped ? 'is-equipped' : ''}" style="--item-accent: ${prize.accentColor}">
                   <div class="tpw-prize-head">
                     <span class="tpw-prize-dot"></span>
-                    <strong>${prize.name}</strong>
+                    <strong>${escapeHtml(prize.name)}</strong>
                   </div>
-                  <p class="tpw-prize-desc">${prize.description}</p>
-                  <button
-                    type="button"
-                    class="tpw-btn ${btnClass}"
-                    data-prize-idx="${i}"
-                    ${!isOwned && !canAfford ? 'disabled' : ''}
-                  >
-                    ${btnLabel}
-                  </button>
+                  <p class="tpw-prize-desc">${escapeHtml(prize.description)}</p>
+                  <div class="tpw-prize-actions">
+                    <button
+                      type="button"
+                      class="tpw-btn ${btnClass}"
+                      data-prize-idx="${i}"
+                      ${!isOwned && !canRedeem ? 'disabled' : ''}
+                    >
+                      ${btnLabel}
+                    </button>
+                    ${
+                      isOwned && onTradeBack
+                        ? `<button
+                            type="button"
+                            class="tpw-btn tpw-btn-tradeback"
+                            data-tradeback-idx="${i}"
+                            title="Return prize for 20% ticket refund and free 1 Backpack slot"
+                          >
+                            Trade Back (+${refund} 🎟)
+                          </button>`
+                        : ''
+                    }
+                  </div>
                 </div>
               `;
             }).join('')}
           </div>
 
           <div class="tpw-modal-foot">
-            <span>Win tickets at Ring Toss, Balloon Pop Blitz, and Starlight Gallery!</span>
+            <span>Win tickets at carnival games &amp; rides! Trade back owned prizes anytime for 20% tickets.</span>
             <button type="button" class="tpw-btn tpw-btn-ghost" data-action="close">Close</button>
           </div>
         </div>
@@ -1283,10 +2052,11 @@ export class UIManager {
             if (equipped.has(prize.id)) equipped.delete(prize.id);
             else equipped.add(prize.id);
             onBuyOrToggle(prize);
-          } else if (currentTickets >= prize.ticketCost) {
+          } else if (currentTickets >= prize.ticketCost && (!enforceBagCap || currentBagCount < maxSlots)) {
             currentTickets -= prize.ticketCost;
             owned.add(prize.id);
             equipped.add(prize.id);
+            currentBagCount += 1;
             onBuyOrToggle(prize);
           }
 
@@ -1295,10 +2065,242 @@ export class UIManager {
           }
         });
       });
+
+      if (onTradeBack) {
+        backdrop.querySelectorAll<HTMLButtonElement>('[data-tradeback-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = Number(btn.dataset.tradebackIdx);
+            const prize = PRIZE_CATALOG[idx];
+            if (!prize || !owned.has(prize.id)) return;
+            const refund = Math.max(1, Math.round(prize.ticketCost * PRIZE_TRADEBACK_RATIO));
+            owned.delete(prize.id);
+            equipped.delete(prize.id);
+            currentTickets += refund;
+            currentBagCount = Math.max(0, currentBagCount - 1);
+            onTradeBack(prize);
+
+            if (this.modalOpen && this.modalHostEl.contains(backdrop)) {
+              renderContent();
+            }
+          });
+        });
+      }
     };
 
     renderContent();
 
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeActiveModal();
+    });
+
+    this.modalHostEl.appendChild(backdrop);
+  }
+
+  public openFeedbackModal(
+    onSubmit: (rating: number, category: ParkFeedbackEntry['category'], comment: string) => void,
+    onClose: () => void
+  ): void {
+    this.modalHostEl.innerHTML = '';
+    this.modalOpen = true;
+    this.activeModalCloseCb = onClose;
+
+    let selectedRating = 5;
+    let selectedCategory: ParkFeedbackEntry['category'] = 'General';
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'tpw-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="tpw-modal-card tpw-feedback-modal">
+        <div class="tpw-modal-head">
+          <div>
+            <span class="tpw-modal-kicker tpw-kicker-gold">GUEST EXPERIENCE SURVEY</span>
+            <h2 class="tpw-modal-title">Submit Park Feedback</h2>
+          </div>
+          <button type="button" class="tpw-modal-close" aria-label="Close">&times;</button>
+        </div>
+
+        <form class="tpw-feedback-form">
+          <div class="tpw-feedback-bonus">
+            <span>🎁 Thank-You Bonus for your review:</span>
+            <strong class="tpw-emerald">+$15</strong>
+            <span>&amp;</span>
+            <strong class="tpw-gold">+5 🎟</strong>
+          </div>
+
+          <div class="tpw-field-group">
+            <label class="tpw-field-lbl">OVERALL RATING</label>
+            <div class="tpw-star-row">
+              <div class="tpw-star-picker" role="radiogroup" aria-label="Star Rating">
+                ${[1, 2, 3, 4, 5]
+                  .map(
+                    (star) =>
+                      `<button type="button" class="tpw-star-btn is-lit" data-star="${star}" aria-label="${star} Star${star > 1 ? 's' : ''}">★</button>`
+                  )
+                  .join('')}
+              </div>
+              <span class="tpw-rating-text" data-rating-text>5/5 · Amazing!</span>
+            </div>
+          </div>
+
+          <div class="tpw-field-group">
+            <label class="tpw-field-lbl">CATEGORY</label>
+            <div class="tpw-cat-pills">
+              ${FEEDBACK_CATEGORIES.map(
+                (cat) =>
+                  `<button type="button" class="tpw-cat-pill ${cat === selectedCategory ? 'is-active' : ''}" data-feedback-cat="${cat}">${cat}</button>`
+              ).join('')}
+            </div>
+          </div>
+
+          <div class="tpw-field-group">
+            <div class="tpw-field-lbl-row">
+              <label class="tpw-field-lbl" for="tpw-feedback-comment">YOUR REVIEW</label>
+              <span class="tpw-char-count" data-char-count>0 / 280</span>
+            </div>
+            <textarea
+              id="tpw-feedback-comment"
+              class="tpw-feedback-textarea"
+              maxlength="280"
+              rows="4"
+              placeholder="Share what you loved about the rides, food stalls, carnival games, or park layout..."
+            ></textarea>
+          </div>
+
+          <div class="tpw-modal-foot tpw-feedback-foot">
+            <button type="button" class="tpw-btn tpw-btn-ghost" data-action="close">Cancel</button>
+            <button type="submit" class="tpw-btn tpw-btn-gold" data-action="submit-feedback">
+              Submit Review (+$15 &amp; +5 🎟)
+            </button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    const starBtns = Array.from(backdrop.querySelectorAll<HTMLButtonElement>('[data-star]'));
+    const ratingTextEl = backdrop.querySelector<HTMLElement>('[data-rating-text]')!;
+    const catBtns = Array.from(backdrop.querySelectorAll<HTMLButtonElement>('[data-feedback-cat]'));
+    const textarea = backdrop.querySelector<HTMLTextAreaElement>('.tpw-feedback-textarea')!;
+    const charCountEl = backdrop.querySelector<HTMLElement>('[data-char-count]')!;
+    const form = backdrop.querySelector<HTMLFormElement>('.tpw-feedback-form')!;
+
+    const syncStars = (rating: number): void => {
+      starBtns.forEach((btn) => {
+        const val = Number(btn.dataset.star);
+        btn.classList.toggle('is-lit', val <= rating);
+      });
+      ratingTextEl.textContent = `${rating}/5 · ${RATING_LABELS[rating] ?? 'Great!'}`;
+    };
+
+    starBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedRating = Number(btn.dataset.star) || 5;
+        syncStars(selectedRating);
+      });
+    });
+
+    catBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedCategory = (btn.dataset.feedbackCat as ParkFeedbackEntry['category']) || 'General';
+        catBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      });
+    });
+
+    textarea.addEventListener('input', () => {
+      charCountEl.textContent = `${textarea.value.length} / 280`;
+    });
+    textarea.addEventListener('keydown', (e) => {
+      if (e.code !== 'Escape') {
+        e.stopPropagation();
+      }
+    });
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const comment = textarea.value.trim() || 'Awesome park visit!';
+      // Close without firing onClose twice — invoke onSubmit then closeActiveModal
+      onSubmit(selectedRating, selectedCategory, comment);
+      this.closeActiveModal();
+    });
+
+    backdrop.querySelector('.tpw-modal-close')?.addEventListener('click', () => {
+      this.closeActiveModal();
+    });
+    backdrop.querySelector('[data-action="close"]')?.addEventListener('click', () => {
+      this.closeActiveModal();
+    });
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) this.closeActiveModal();
+    });
+
+    this.modalHostEl.appendChild(backdrop);
+  }
+
+  public openAdminFeedbackInbox(entries: ParkFeedbackEntry[], onClose: () => void): void {
+    this.modalHostEl.innerHTML = '';
+    this.modalOpen = true;
+    this.activeModalCloseCb = onClose;
+
+    const sorted = [...entries].sort((a, b) => b.timestamp - a.timestamp);
+    const total = sorted.length;
+    const avg =
+      total > 0 ? sorted.reduce((sum, e) => sum + e.rating, 0) / total : 0;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'tpw-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="tpw-modal-card tpw-inbox-modal">
+        <div class="tpw-modal-head">
+          <div>
+            <span class="tpw-modal-kicker tpw-kicker-gold">PARK ADMINISTRATOR INBOX</span>
+            <h2 class="tpw-modal-title">Guest Park Feedback</h2>
+          </div>
+          <div class="tpw-modal-wallet tpw-inbox-summary">
+            <span class="tpw-wallet-lbl">${total} ${total === 1 ? 'REVIEW' : 'REVIEWS'}</span>
+            <strong class="tpw-gold">${total > 0 ? `★ ${avg.toFixed(1)} / 5.0` : 'No Reviews'}</strong>
+          </div>
+          <button type="button" class="tpw-modal-close" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="tpw-feedback-list">
+          ${
+            total === 0
+              ? `<div class="tpw-empty-state">
+                  <strong>No guest reviews yet!</strong>
+                  <p>Switch to Walk &amp; Play and click <em>★ Feedback</em> to submit a park review, or wait for park visitors to share their thoughts.</p>
+                </div>`
+              : sorted
+                  .map((entry) => {
+                    const clamped = Math.max(1, Math.min(5, Math.round(entry.rating)));
+                    const stars = '★'.repeat(clamped) + '☆'.repeat(5 - clamped);
+                    return `
+                      <article class="tpw-feedback-entry">
+                        <div class="tpw-feedback-entry-head">
+                          <span class="tpw-feedback-stars" aria-label="${clamped} out of 5 stars">${stars}</span>
+                          <span class="tpw-feedback-cat-badge">${escapeHtml(entry.category)}</span>
+                          <span class="tpw-feedback-author">${escapeHtml(entry.author)}</span>
+                          <span class="tpw-feedback-time">${formatFeedbackTime(entry.timestamp)}</span>
+                        </div>
+                        <p class="tpw-feedback-comment">&ldquo;${escapeHtml(entry.comment)}&rdquo;</p>
+                      </article>
+                    `;
+                  })
+                  .join('')
+          }
+        </div>
+
+        <div class="tpw-modal-foot">
+          <span>Use guest reviews to fine-tune rides, cafes, carnival booths &amp; park cleanliness.</span>
+          <button type="button" class="tpw-btn tpw-btn-ghost" data-action="close">Close</button>
+        </div>
+      </div>
+    `;
+
+    backdrop.querySelector('.tpw-modal-close')?.addEventListener('click', () => {
+      this.closeActiveModal();
+    });
+    backdrop.querySelector('[data-action="close"]')?.addEventListener('click', () => {
+      this.closeActiveModal();
+    });
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) this.closeActiveModal();
     });
@@ -1336,6 +2338,7 @@ export class UIManager {
           ${attractions
             .map((b, idx) => {
               const meta = CATALOG[b.typeId];
+              const zoneMeta = meta.zone ? PARK_ZONES[meta.zone] : null;
               const actionLabel =
                 meta.category === 'ride'
                   ? 'Ride Now'
@@ -1355,9 +2358,9 @@ export class UIManager {
               return `
                 <div class="tpw-menu-item" style="--item-accent: ${meta.accentColor}">
                   <div class="tpw-menu-info">
-                    <div class="tpw-menu-name">${meta.name}</div>
-                    <div class="tpw-menu-desc">${meta.description}</div>
-                    <div class="tpw-menu-meta">${tag} · Excitement ${meta.excitement}/10</div>
+                    <div class="tpw-menu-name">${escapeHtml(meta.name)}</div>
+                    <div class="tpw-menu-desc">${escapeHtml(meta.description)}</div>
+                    <div class="tpw-menu-meta">${tag}${zoneMeta ? ` · ${escapeHtml(zoneMeta.name)}` : ''} · Excitement ${meta.excitement}/10</div>
                   </div>
                   <div style="display:flex;gap:6px;flex-shrink:0;">
                     <button type="button" class="tpw-btn tpw-btn-ghost" data-visit-idx="${idx}">Walk To</button>
@@ -1411,10 +2414,10 @@ export class UIManager {
     const meta = ROLE_META[role];
     this.dialogueEl.innerHTML = `
       <div class="tpw-dialogue-head">
-        <span class="tpw-dialogue-name">${name}</span>
+        <span class="tpw-dialogue-name">${escapeHtml(name)}</span>
         <span class="tpw-dialogue-role" style="--role-color: ${meta.color}">${meta.label}</span>
       </div>
-      <div class="tpw-dialogue-text">&ldquo;${dialogue}&rdquo;</div>
+      <div class="tpw-dialogue-text">&ldquo;${escapeHtml(dialogue)}&rdquo;</div>
     `;
     this.dialogueEl.classList.remove('is-hidden');
 

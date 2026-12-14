@@ -128,7 +128,7 @@ function createSignBoard(
   const signTex = ctx.textures.getSignTexture(title, subtitle, bgColor, glowColor);
 
   const frameMat = makeStdMat('#141923', 0.35, 0.72);
-  addBox(g, width + 0.22, height + 0.22, 0.18, frameMat, 0, 0, 0, true, true);
+  addBox(g, width + 0.22, height + 0.22, 0.18, frameMat, 0, 0, 0, false, true);
 
   const trimMat = makeGlowMat(ctx, glowColor, 0.55, 1.85);
   addBox(g, width + 0.26, 0.06, 0.22, trimMat, 0, height * 0.5 + 0.1, 0, false, false);
@@ -146,6 +146,7 @@ function createSignBoard(
 
   const frontFace = new THREE.Mesh(new THREE.PlaneGeometry(width, height), faceMat);
   frontFace.position.z = 0.1;
+  frontFace.castShadow = false;
   g.add(frontFace);
   return g;
 }
@@ -237,8 +238,8 @@ function createCarouselHorse(
   const saddleMat = makeStdMat(saddleColor, 0.38, 0.25);
   const maneMat = makeStdMat(maneColor, 0.58, 0.05);
 
-  // Brass pole
-  addCylinder(g, 0.042, 0.042, 3.6, 8, brassMat, 0, 1.8, 0, true, false);
+  // Brass pole (inside covered canopy — no shadow cast needed)
+  addCylinder(g, 0.042, 0.042, 3.6, 8, brassMat, 0, 1.8, 0, false, false);
 
   const horse = new THREE.Group();
   horse.position.set(0, 1.35, 0);
@@ -247,15 +248,15 @@ function createCarouselHorse(
   // Barrel torso
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.58, 6, 10), bodyMat);
   torso.rotation.x = Math.PI / 2;
-  torso.castShadow = true;
+  torso.castShadow = false;
   horse.add(torso);
 
   // Ornate saddle
-  addBox(horse, 0.44, 0.16, 0.36, saddleMat, 0, 0.18, -0.02, true, false);
+  addBox(horse, 0.44, 0.16, 0.36, saddleMat, 0, 0.18, -0.02, false, false);
   // Arched neck & head
-  const neck = addBox(horse, 0.2, 0.48, 0.22, bodyMat, 0, 0.34, 0.36, true, false);
+  const neck = addBox(horse, 0.2, 0.48, 0.22, bodyMat, 0, 0.34, 0.36, false, false);
   neck.rotation.x = 0.42;
-  const head = addBox(horse, 0.18, 0.2, 0.36, bodyMat, 0, 0.55, 0.54, true, false);
+  const head = addBox(horse, 0.18, 0.2, 0.36, bodyMat, 0, 0.55, 0.54, false, false);
   head.rotation.x = 0.32;
   // Flowing mane & tail
   const mane = addBox(horse, 0.08, 0.42, 0.12, maneMat, 0, 0.38, 0.24, false, false);
@@ -270,7 +271,7 @@ function createCarouselHorse(
     [-0.14, -0.26, 0.28],
     [0.14, -0.26, 0.12],
   ] as const) {
-    const leg = addCylinder(horse, 0.055, 0.042, 0.55, 6, bodyMat, lx, -0.32, lz, true, false);
+    const leg = addCylinder(horse, 0.055, 0.042, 0.55, 6, bodyMat, lx, -0.32, lz, false, false);
     leg.rotation.x = rot;
   }
 
@@ -314,7 +315,7 @@ export function buildGoldStriker(ctx: RideBuildContext): BuiltRideResult {
   const roofR = addBox(root, 9.8, 0.22, 2.3, shedRoofMat, -1.2, 4.45, 6.1, true, true);
   roofR.rotation.x = -0.28;
 
-  const sign = createSignBoard(ctx, 'GOLD STRIKER', 'WOODEN COASTER', '#2c1708', '#fbbf24', 6.4, 1.3);
+  const sign = createSignBoard(ctx, 'GOLD RUSH TIMBER', 'WOODEN COASTER', '#2c1708', '#fbbf24', 6.4, 1.3);
   sign.position.set(-1.2, 4.9, 6.95);
   root.add(sign);
 
@@ -355,9 +356,11 @@ export function buildGoldStriker(ctx: RideBuildContext): BuiltRideResult {
   rStrip.position.y = 0.11;
   lRail.castShadow = true;
   rRail.castShadow = true;
+  lStrip.castShadow = false;
+  rStrip.castShadow = false;
   root.add(lRail, rRail, lStrip, rStrip);
 
-  // Dense wooden cross-ties (InstancedMesh)
+  // Dense wooden cross-ties (InstancedMesh, non-shadow-casting for GPU performance)
   const TIE_COUNT = 135;
   const tieGeo = new THREE.BoxGeometry(1.52, 0.12, 0.2);
   const tieInst = new THREE.InstancedMesh(tieGeo, darkTimberMat, TIE_COUNT);
@@ -370,10 +373,32 @@ export function buildGoldStriker(ctx: RideBuildContext): BuiltRideResult {
     tieInst.setMatrixAt(i, dummy.matrix);
   }
   tieInst.instanceMatrix.needsUpdate = true;
-  tieInst.castShadow = true;
+  tieInst.castShadow = false;
+  tieInst.receiveShadow = true;
   root.add(tieInst);
 
-  // Iconic Wooden Trestle Bents (paired timber columns + horizontal ledgers + X-braces!)
+  // Iconic Wooden Trestle Bents batched into InstancedMeshes (cuts ~270 draw calls -> 3)
+  const postMatrices: THREE.Matrix4[] = [];
+  const ledgerMatrices: THREE.Matrix4[] = [];
+  const braceMatrices: THREE.Matrix4[] = [];
+  const strutDir = new THREE.Vector3();
+  const strutQuat = new THREE.Quaternion();
+  const strutPos = new THREE.Vector3();
+  const strutScale = new THREE.Vector3();
+  const pushStrutMatrix = (
+    list: THREE.Matrix4[],
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number
+  ) => {
+    strutDir.subVectors(b, a);
+    const len = Math.max(0.01, strutDir.length());
+    strutPos.copy(a).addScaledVector(strutDir, 0.5);
+    strutQuat.setFromUnitVectors(UP, strutDir.normalize());
+    strutScale.set(radius, len, radius);
+    list.push(new THREE.Matrix4().compose(strutPos, strutQuat, strutScale));
+  };
+
   const BENT_COUNT = 34;
   for (let i = 0; i < BENT_COUNT; i++) {
     const u = i / BENT_COUNT;
@@ -385,8 +410,8 @@ export function buildGoldStriker(ctx: RideBuildContext): BuiltRideResult {
     const botL = new THREE.Vector3(topL.x, 0.2, topL.z);
     const botR = new THREE.Vector3(topR.x, 0.2, topR.z);
 
-    addStrut(root, botL, topL, 0.11, timberMat, 5, true);
-    addStrut(root, botR, topR, 0.11, timberMat, 5, true);
+    pushStrutMatrix(postMatrices, botL, topL, 0.11);
+    pushStrutMatrix(postMatrices, botR, topR, 0.11);
 
     // Horizontal cross-ledgers & signature wooden X-bracing every ~3m vertically
     const levels = Math.max(1, Math.floor(f.pos.y / 3.2));
@@ -394,31 +419,77 @@ export function buildGoldStriker(ctx: RideBuildContext): BuiltRideResult {
       const frac = lv / (levels + 0.2);
       const yL = new THREE.Vector3().lerpVectors(botL, topL, frac);
       const yR = new THREE.Vector3().lerpVectors(botR, topR, frac);
-      addStrut(root, yL, yR, 0.065, darkTimberMat, 4, false);
+      pushStrutMatrix(ledgerMatrices, yL, yR, 0.065);
 
       if (lv > 1) {
         const prevFrac = (lv - 1) / (levels + 0.2);
         const pL = new THREE.Vector3().lerpVectors(botL, topL, prevFrac);
         const pR = new THREE.Vector3().lerpVectors(botR, topR, prevFrac);
-        addStrut(root, pL, yR, 0.045, timberMat, 4, false);
-        addStrut(root, pR, yL, 0.045, timberMat, 4, false);
+        pushStrutMatrix(braceMatrices, pL, yR, 0.045);
+        pushStrutMatrix(braceMatrices, pR, yL, 0.045);
       }
     }
   }
 
-  // Signature Gold Striker Enclosed Wooden First-Drop Sound Tunnel!
-  for (let s = 0; s < 14; s++) {
+  const unitStrutGeo = new THREE.CylinderGeometry(1, 1, 1, 5);
+  if (postMatrices.length > 0) {
+    const postInst = new THREE.InstancedMesh(unitStrutGeo, timberMat, postMatrices.length);
+    for (let i = 0; i < postMatrices.length; i++) postInst.setMatrixAt(i, postMatrices[i]);
+    postInst.instanceMatrix.needsUpdate = true;
+    postInst.castShadow = true;
+    postInst.receiveShadow = true;
+    root.add(postInst);
+  }
+  if (ledgerMatrices.length > 0) {
+    const ledgerInst = new THREE.InstancedMesh(unitStrutGeo, darkTimberMat, ledgerMatrices.length);
+    for (let i = 0; i < ledgerMatrices.length; i++) ledgerInst.setMatrixAt(i, ledgerMatrices[i]);
+    ledgerInst.instanceMatrix.needsUpdate = true;
+    ledgerInst.castShadow = false;
+    ledgerInst.receiveShadow = true;
+    root.add(ledgerInst);
+  }
+  if (braceMatrices.length > 0) {
+    const braceInst = new THREE.InstancedMesh(unitStrutGeo, timberMat, braceMatrices.length);
+    for (let i = 0; i < braceMatrices.length; i++) braceInst.setMatrixAt(i, braceMatrices[i]);
+    braceInst.instanceMatrix.needsUpdate = true;
+    braceInst.castShadow = false;
+    braceInst.receiveShadow = false;
+    root.add(braceInst);
+  }
+
+  // Signature Gold Rush Timber Enclosed Wooden First-Drop Sound Tunnel (InstancedMesh: 42 -> 2 draw calls)
+  const TUNNEL_RIBS = 14;
+  const tunnelWallGeo = new THREE.BoxGeometry(0.14, 2.3, 0.78);
+  const tunnelRoofGeo = new THREE.BoxGeometry(2.55, 0.16, 0.82);
+  const tunnelWallInst = new THREE.InstancedMesh(tunnelWallGeo, timberMat, TUNNEL_RIBS * 2);
+  const tunnelRoofInst = new THREE.InstancedMesh(tunnelRoofGeo, shedRoofMat, TUNNEL_RIBS);
+  const ribMatrix = new THREE.Matrix4();
+  const offsetMatrix = new THREE.Matrix4();
+  const finalMatrix = new THREE.Matrix4();
+  for (let s = 0; s < TUNNEL_RIBS; s++) {
     const u = 0.34 + s * 0.011;
     const f = sampleCoasterFrame(curve, u, 0.85);
-    const rib = new THREE.Group();
-    rib.position.copy(f.pos);
-    rib.quaternion.copy(f.quat);
-    // Left wall, right wall, pitched wooden roof
-    addBox(rib, 0.14, 2.3, 0.78, timberMat, -1.15, 1.05, 0, true, true);
-    addBox(rib, 0.14, 2.3, 0.78, timberMat, 1.15, 1.05, 0, true, true);
-    addBox(rib, 2.55, 0.16, 0.82, shedRoofMat, 0, 2.25, 0, true, true);
-    root.add(rib);
+    ribMatrix.compose(f.pos, f.quat, new THREE.Vector3(1, 1, 1));
+
+    offsetMatrix.makeTranslation(-1.15, 1.05, 0);
+    finalMatrix.multiplyMatrices(ribMatrix, offsetMatrix);
+    tunnelWallInst.setMatrixAt(s * 2, finalMatrix);
+
+    offsetMatrix.makeTranslation(1.15, 1.05, 0);
+    finalMatrix.multiplyMatrices(ribMatrix, offsetMatrix);
+    tunnelWallInst.setMatrixAt(s * 2 + 1, finalMatrix);
+
+    offsetMatrix.makeTranslation(0, 2.25, 0);
+    finalMatrix.multiplyMatrices(ribMatrix, offsetMatrix);
+    tunnelRoofInst.setMatrixAt(s, finalMatrix);
   }
+  tunnelWallInst.instanceMatrix.needsUpdate = true;
+  tunnelWallInst.castShadow = false;
+  tunnelWallInst.receiveShadow = true;
+  tunnelRoofInst.instanceMatrix.needsUpdate = true;
+  tunnelRoofInst.castShadow = true;
+  tunnelRoofInst.receiveShadow = true;
+  root.add(tunnelWallInst, tunnelRoofInst);
 
   // Warm golden chase uplights along the lift crest
   const chasePositions: THREE.Vector3[] = [];
@@ -438,7 +509,7 @@ export function buildGoldStriker(ctx: RideBuildContext): BuiltRideResult {
     addBox(car, 1.04, 0.28, 0.9, darkTimberMat, 0, 0.56, -0.1, false, false);
     if (c === 0) {
       // Gold prospector nose trim & glowing headlamp
-      addBox(car, 1.15, 0.5, 0.45, goldMat, 0, 0.42, 1.05, true, false);
+      addBox(car, 1.15, 0.5, 0.45, goldMat, 0, 0.42, 1.05, false, false);
       const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), warmGlow);
       lamp.position.set(0, 0.52, 1.28);
       car.add(lamp);
@@ -541,11 +612,11 @@ export function buildFlightDeck(ctx: RideBuildContext): BuiltRideResult {
   addBox(root, 1.8, 3.6, 1.6, deckSteelMat, 8.2, 2.0, 4.8, true, true);
   const radarDish = new THREE.Group();
   radarDish.position.set(8.2, 4.3, 4.8);
-  addBox(radarDish, 1.6, 0.35, 0.12, pylonSilverMat, 0, 0, 0, true, false);
+  addBox(radarDish, 1.6, 0.35, 0.12, pylonSilverMat, 0, 0, 0, false, false);
   addCylinder(radarDish, 0.1, 0.12, 0.65, 6, pylonSilverMat, 0, -0.25, 0, false, false);
   root.add(radarDish);
 
-  const sign = createSignBoard(ctx, 'FLIGHT DECK', 'INVERTED COASTER', '#081a2e', '#38bdf8', 6.4, 1.3);
+  const sign = createSignBoard(ctx, 'SKY TALON JET', 'INVERTED COASTER', '#081a2e', '#38bdf8', 6.4, 1.3);
   sign.position.set(2.2, 5.15, 6.95);
   root.add(sign);
 
@@ -736,7 +807,7 @@ export function buildRailBlazer(ctx: RideBuildContext): BuiltRideResult {
     cone1.castShadow = true;
     const cone2 = new THREE.Mesh(new THREE.ConeGeometry(0.72, 1.8, 7), pineMat);
     cone2.position.set(tx, 3.35, tz);
-    cone2.castShadow = true;
+    cone2.castShadow = false;
     root.add(cone1, cone2);
   }
 
@@ -747,7 +818,7 @@ export function buildRailBlazer(ctx: RideBuildContext): BuiltRideResult {
     addCylinder(root, 0.14, 0.16, 3.2, 8, charcoalSteelMat, px, 2.2, 3.8, true, true);
     addCylinder(root, 0.14, 0.16, 3.2, 8, charcoalSteelMat, px, 2.2, 6.6, true, true);
   }
-  const sign = createSignBoard(ctx, 'RAILBLAZER', 'SINGLE-RAIL COASTER', '#2b1006', '#ff6b2b', 5.8, 1.25);
+  const sign = createSignBoard(ctx, 'CANYON BLAZE', 'SINGLE-RAIL COASTER', '#2b1006', '#ff6b2b', 5.8, 1.25);
   sign.position.set(0, 4.35, 6.95);
   root.add(sign);
 
@@ -884,11 +955,11 @@ export function buildStarTower(ctx: RideBuildContext): BuiltRideResult {
   addCylinder(root, 5.4, 5.7, 0.32, 24, stoneMat, 0, 0.16, 0, false, true);
   addCylinder(root, 4.9, 5.05, 0.24, 24, royalBlueMat, 0, 0.42, 0, false, true);
 
-  const sign = createSignBoard(ctx, 'STAR TOWER', '360° SKY OBSERVATORY', '#101d3b', '#fde047', 4.4, 1.05);
+  const sign = createSignBoard(ctx, 'VALLEY STAR SPIRE', '360° SKY OBSERVATORY', '#101d3b', '#fde047', 4.4, 1.05);
   sign.position.set(0, 4.2, 5.05);
   root.add(sign);
-  addCylinder(root, 0.09, 0.1, 4.0, 8, goldMat, -2.3, 2.1, 5.0, true, true);
-  addCylinder(root, 0.09, 0.1, 4.0, 8, goldMat, 2.3, 2.1, 5.0, true, true);
+  addCylinder(root, 0.09, 0.1, 4.0, 8, goldMat, -2.3, 2.1, 5.0, false, true);
+  addCylinder(root, 0.09, 0.1, 4.0, 8, goldMat, 2.3, 2.1, 5.0, false, true);
 
   // Sleek Central Observation Spire + Structural Ribs
   addCylinder(root, 0.72, 1.02, TOWER_H, 14, whiteSteelMat, 0, TOWER_H * 0.5 + 0.3, 0, true, true);
@@ -1034,13 +1105,13 @@ export function buildCarouselColumbia(ctx: RideBuildContext): BuiltRideResult {
   addCylinder(root, 5.5, 5.75, 0.28, 28, stoneMat, 0, 0.14, 0, false, true);
   addCylinder(root, 5.1, 5.25, 0.22, 28, royalBlueMat, 0, 0.39, 0, false, true);
 
-  // Entrance steps & Iconic "CAROUSEL COLUMBIA" Archway Sign at +Z
-  addBox(root, 3.6, 0.24, 1.1, stoneMat, 0, 0.12, 5.4, true, true);
-  const sign = createSignBoard(ctx, 'CAROUSEL COLUMBIA', 'DOUBLE-DECKER', '#121d42', '#fbbf24', 4.6, 1.05);
+  // Entrance steps & Iconic "GRAND COLUMBIA" Archway Sign at +Z
+  addBox(root, 3.6, 0.24, 1.1, stoneMat, 0, 0.12, 5.4, false, true);
+  const sign = createSignBoard(ctx, 'GRAND COLUMBIA', 'DOUBLE-DECKER CAROUSEL', '#121d42', '#fbbf24', 4.6, 1.05);
   sign.position.set(0, 4.95, 5.15);
   root.add(sign);
-  addCylinder(root, 0.095, 0.11, 4.7, 8, brassMat, -2.4, 2.45, 5.1, true, true);
-  addCylinder(root, 0.095, 0.11, 4.7, 8, brassMat, 2.4, 2.45, 5.1, true, true);
+  addCylinder(root, 0.095, 0.11, 4.7, 8, brassMat, -2.4, 2.45, 5.1, false, true);
+  addCylinder(root, 0.095, 0.11, 4.7, 8, brassMat, 2.4, 2.45, 5.1, false, true);
 
   // Rotating Double-Decker Assembly
   const spinner = new THREE.Group();
@@ -1051,8 +1122,8 @@ export function buildCarouselColumbia(ctx: RideBuildContext): BuiltRideResult {
 
   // Tall Mirrored Center Column spanning BOTH decks!
   addCylinder(spinner, 1.25, 1.42, 7.8, 14, mirrorMat, 0, 4.5, 0, true, true);
-  addCylinder(spinner, 1.48, 1.48, 0.28, 18, brassMat, 0, 0.78, 0, true, true);
-  addCylinder(spinner, 1.45, 1.45, 0.28, 18, brassMat, 0, UPPER_DECK_Y + 0.15, 0, true, true);
+  addCylinder(spinner, 1.48, 1.48, 0.28, 18, brassMat, 0, 0.78, 0, false, true);
+  addCylinder(spinner, 1.45, 1.45, 0.28, 18, brassMat, 0, UPPER_DECK_Y + 0.15, 0, false, true);
 
   const fluteGlow = makeGlowMat(ctx, '#fde68a', 0.65, 2.25, 2.0, 0, 0.18);
   for (let i = 0; i < 8; i++) {
@@ -1067,7 +1138,7 @@ export function buildCarouselColumbia(ctx: RideBuildContext): BuiltRideResult {
       const a = side * (0.45 + t * 1.55);
       const r = 1.92;
       const sy = 0.8 + t * (UPPER_DECK_Y - 0.8);
-      const stair = addBox(spinner, 0.68, 0.12, 0.42, brassMat, Math.cos(a) * r, sy, Math.sin(a) * r, true, false);
+      const stair = addBox(spinner, 0.68, 0.12, 0.42, brassMat, Math.cos(a) * r, sy, Math.sin(a) * r, false, false);
       stair.rotation.y = -a;
     }
   }

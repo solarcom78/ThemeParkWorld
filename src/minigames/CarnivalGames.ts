@@ -4,31 +4,367 @@ import { SoundEngine } from '../audio/SoundEngine';
 const CANVAS_W = 780;
 const CANVAS_H = 470;
 
+interface ScoreBreakdownRow {
+  label: string;
+  points: string;
+  swatch: string;
+}
+
+interface GameInstructions {
+  objective: string;
+  desktopControls: string;
+  touchControls: string;
+  scoringRows: ScoreBreakdownRow[];
+  comboRule: string;
+  payoutFormula: string;
+  payoutMin: string;
+  proTip: string;
+}
+
 interface GameMeta {
   title: string;
   subtitle: string;
   accent: string;
   controlsHint: string;
+  instructions: GameInstructions;
 }
+
+const CG_STYLE_ID = 'tpw-cg-layout-styles';
+
+const CG_LAYOUT_CSS = `
+.tpw-carnival-modal.tpw-cg-modal {
+  width: min(1090px, 100%);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+.tpw-cg-stage-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  align-items: stretch;
+  background: #0b1020;
+}
+
+.tpw-cg-canvas-wrap {
+  min-width: 0;
+  align-self: center;
+}
+
+.tpw-cg-canvas {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tpw-cg-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: rgba(15, 21, 34, 0.96);
+  border-left: 1px solid var(--glass-border, rgba(255, 255, 255, 0.11));
+  color: var(--text-secondary, #cbd5e1);
+  font-size: 11.5px;
+  line-height: 1.38;
+  overflow-y: auto;
+}
+
+.tpw-cg-inst-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--glass-border, rgba(255, 255, 255, 0.11));
+}
+
+.tpw-cg-inst-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--game-accent, #ff6b4a);
+  box-shadow: 0 0 10px var(--game-accent, #ff6b4a);
+  flex-shrink: 0;
+}
+
+.tpw-cg-inst-title {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-primary, #f8fafc);
+}
+
+.tpw-cg-inst-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tpw-cg-inst-label {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted, #94a3b8);
+}
+
+.tpw-cg-inst-text {
+  color: var(--text-secondary, #cbd5e1);
+  font-size: 11.5px;
+  line-height: 1.38;
+}
+
+.tpw-cg-controls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tpw-cg-control-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tpw-cg-device-tag {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tpw-cg-device-touch {
+  background: rgba(34, 211, 197, 0.16);
+  color: var(--teal, #22d3c5);
+}
+
+.tpw-cg-score-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tpw-cg-score-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.tpw-cg-score-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary, #cbd5e1);
+  font-size: 11px;
+}
+
+.tpw-cg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tpw-cg-score-pts {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary, #f8fafc);
+  white-space: nowrap;
+}
+
+.tpw-cg-combo-note {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--teal, #22d3c5);
+  padding: 2px 2px 0;
+}
+
+.tpw-cg-payout-box {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+}
+
+.tpw-cg-payout-formula {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold, #fbbf24);
+}
+
+.tpw-cg-payout-min {
+  font-size: 10.5px;
+  color: #fde68a;
+}
+
+.tpw-cg-payout-redeem {
+  font-size: 10.5px;
+  color: var(--text-secondary, #cbd5e1);
+  margin-top: 2px;
+}
+
+.tpw-cg-tip-box {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid var(--game-accent, #ff6b4a);
+}
+
+.tpw-cg-tip-box .tpw-cg-inst-label {
+  color: var(--game-accent, #ff6b4a);
+}
+
+@media (max-width: 900px) {
+  .tpw-carnival-backdrop {
+    padding: 10px;
+    align-items: flex-start;
+    overflow-y: auto;
+  }
+
+  .tpw-carnival-modal.tpw-cg-modal {
+    max-height: none;
+    margin: auto 0;
+  }
+
+  .tpw-cg-stage-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .tpw-cg-instructions {
+    border-left: none;
+    border-top: 1px solid var(--glass-border, rgba(255, 255, 255, 0.11));
+    overflow-y: visible;
+  }
+
+  .tpw-cg-controls-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 560px) {
+  .tpw-cg-controls-list {
+    grid-template-columns: 1fr;
+  }
+
+  .tpw-carnival-header {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .tpw-carnival-stats {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tpw-cstat {
+    min-width: 58px;
+    padding: 4px 8px;
+  }
+}
+`;
 
 const GAME_META: Record<CarnivalGameType, GameMeta> = {
   ring_toss: {
     title: 'Neon Ring Toss',
     subtitle: 'Ring the glowing bottles — aim for the elevated Gold Bottle (35 pts)!',
     accent: '#ff6b4a',
-    controlsHint: 'Move Mouse to Aim · Hold & Release Click or [Space] to Charge & Toss',
+    controlsHint:
+      'Desktop: Aim with Mouse or ←/→ · Hold & Release Click or [Space] · Touch: Hold, Slide to Aim & Release',
+    instructions: {
+      objective:
+        'Land 8 neon rings onto the glowing bottle necks — target the elevated Gold Bottle in the back for huge points!',
+      desktopControls:
+        'Move mouse (or A/D, ←/→) to aim horizontally. Hold & release Left Click or [Space] to charge the ARC meter and toss.',
+      touchControls:
+        'Touch & hold on the stage to charge power, slide your finger horizontally to aim, and lift to toss the ring.',
+      scoringRows: [
+        { label: 'Front Neon Bottles (×4)', points: '10 pts', swatch: '#22d3c5' },
+        { label: 'Elevated Gold Bottle', points: '35 pts', swatch: '#fbbf24' },
+        { label: 'Consecutive Streak Bonus', points: '+5 / hit', swatch: '#ff6b4a' },
+      ],
+      comboRule:
+        'Chain rings in a row for +5 bonus pts per streak (+5, +10, +15…). Rim clinks or misses reset your streak.',
+      payoutFormula: 'Score × 0.8 = 🎟 Tickets',
+      payoutMin: 'Min 10 🎟 guaranteed per round',
+      proTip:
+        'Watch the right-side ARC meter: release inside the teal FRONT band (~43%) for steady combos, or time the amber GOLD★ band (~79%) dead-center for 35-pt jackpots!',
+    },
   },
   balloon_dart: {
     title: 'Balloon Pop Blitz',
     subtitle: 'Pop drifting balloons & shimmering 3× Gold Balloons for massive combos!',
     accent: '#22d3c5',
-    controlsHint: 'Aim with Mouse · Click to Throw Darts · Keep Your Streak Alive!',
+    controlsHint:
+      'Desktop: Aim & Click to Throw Darts · Touch: Tap Directly on Balloons to Pop Instantly',
+    instructions: {
+      objective:
+        'Pop as many drifting balloons as possible in 25 seconds while protecting your combo multiplier!',
+      desktopControls:
+        'Move mouse to aim the neon crosshair and Left Click rapidly to throw unlimited darts.',
+      touchControls:
+        'Tap anywhere on a balloon to snap the crosshair and throw a dart immediately — rapid tapping works!',
+      scoringRows: [
+        { label: 'Normal Neon Balloon', points: '10 pts', swatch: '#22d3c5' },
+        { label: 'Gold 3× Bonus Balloon', points: '30 pts', swatch: '#fbbf24' },
+        { label: 'Streak Multiplier', points: 'Up to 4×', swatch: '#ff6b4a' },
+      ],
+      comboRule:
+        '2+ hits = 2× · 4+ hits = 3× · 7+ hits = 4× (up to 120 pts per Gold Balloon!). Missing a dart resets streak to 1×.',
+      payoutFormula: 'Score × 0.7 = 🎟 Tickets',
+      payoutMin: 'Min 12 🎟 guaranteed per round',
+      proTip:
+        'Build a 7-hit streak on slower neon balloons first to unlock the 4× multiplier, then snipe fast Gold 3× Balloons for 120 pts each!',
+    },
   },
   shooting_gallery: {
     title: 'Starlight Shooting Gallery',
     subtitle: 'Blast sliding ducks, spinning neon stars, and popup 40-pt bullseyes!',
     accent: '#fbbf24',
-    controlsHint: 'Aim & Click to Fire · Hit Targets Consecutively for up to 4× Combo!',
+    controlsHint:
+      'Desktop: Aim & Click to Fire Blaster · Touch: Tap Any Target to Snap-Aim & Blast',
+    instructions: {
+      objective:
+        'Blast gliding ducks, spinning neon stars, and popup parapet bullseyes in 25 seconds for top arcade scores!',
+      desktopControls:
+        'Aim the golden reticle with your mouse and Left Click to fire the rapid arcade laser blaster.',
+      touchControls:
+        'Tap directly on any moving target or popup bullseye to snap the reticle and fire instantly!',
+      scoringRows: [
+        { label: 'Lower Rail Ducks', points: '15 pts', swatch: '#ff6b4a' },
+        { label: 'Upper Rail Spinning Stars', points: '25 pts', swatch: '#22d3c5' },
+        { label: 'Popup Parapet Bullseyes', points: '40 pts', swatch: '#f43f5e' },
+      ],
+      comboRule:
+        '2+ hits = 2× · 4+ hits = 3× · 7+ hits = 4× (up to 160 pts per Bullseye!). Missing a shot resets streak to 1×.',
+      payoutFormula: 'Score × 0.75 = 🎟 Tickets',
+      payoutMin: 'Min 15 🎟 guaranteed per round',
+      proTip:
+        'Keep an eye on the top parapet — popup Bullseyes (40 pts) only stay up briefly, and hitting one at a 4× streak awards a huge 160 pts!',
+    },
   },
 };
 
@@ -203,16 +539,23 @@ export class CarnivalGameController {
   private muzzleFlash = 0;
   private blasterRecoil = 0;
 
+  // Pointer / touch tracking state
+  private activePointerId: number | null = null;
+
   // Bound event listeners
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
+  private boundPointerMoveWindow: (e: PointerEvent) => void;
   private boundPointerUpWindow: (e: PointerEvent) => void;
+  private boundPointerCancelWindow: (e: PointerEvent) => void;
 
   constructor(parent: HTMLElement = document.body) {
     this.parent = parent;
     this.boundKeyDown = this.handleKeyDown.bind(this);
     this.boundKeyUp = this.handleKeyUp.bind(this);
+    this.boundPointerMoveWindow = this.handleWindowPointerMove.bind(this);
     this.boundPointerUpWindow = this.handlePointerUp.bind(this);
+    this.boundPointerCancelWindow = this.handlePointerCancel.bind(this);
   }
 
   public isOpen(): boolean {
@@ -235,12 +578,15 @@ export class CarnivalGameController {
     this.onCloseCb = onClose;
     this.active = true;
 
+    this.ensureStylesInjected();
     this.buildModalDOM();
     this.initRound();
 
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
+    window.addEventListener('pointermove', this.boundPointerMoveWindow);
     window.addEventListener('pointerup', this.boundPointerUpWindow);
+    window.addEventListener('pointercancel', this.boundPointerCancelWindow);
 
     this.lastTimestamp = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
@@ -249,6 +595,11 @@ export class CarnivalGameController {
   public close(): void {
     if (!this.active) return;
     this.active = false;
+    this.activePointerId = null;
+    this.charging = false;
+    this.chargeValue = 0;
+    this.arrowLeftHeld = false;
+    this.arrowRightHeld = false;
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -257,7 +608,9 @@ export class CarnivalGameController {
 
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
+    window.removeEventListener('pointermove', this.boundPointerMoveWindow);
     window.removeEventListener('pointerup', this.boundPointerUpWindow);
+    window.removeEventListener('pointercancel', this.boundPointerCancelWindow);
 
     if (this.overlay) {
       this.overlay.remove();
@@ -273,13 +626,85 @@ export class CarnivalGameController {
     if (cb) cb();
   }
 
+  private ensureStylesInjected(): void {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById(CG_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = CG_STYLE_ID;
+    style.textContent = CG_LAYOUT_CSS;
+    document.head.appendChild(style);
+  }
+
+  private renderInstructionsPanel(meta: GameMeta): string {
+    const inst = meta.instructions;
+    const scoreRowsHtml = inst.scoringRows
+      .map(
+        (row) => `
+          <div class="tpw-cg-score-row">
+            <span class="tpw-cg-score-name">
+              <span class="tpw-cg-dot" style="background:${row.swatch}; box-shadow: 0 0 8px ${row.swatch};"></span>
+              <span>${row.label}</span>
+            </span>
+            <span class="tpw-cg-score-pts">${row.points}</span>
+          </div>
+        `
+      )
+      .join('');
+
+    return `
+      <aside class="tpw-cg-instructions" aria-label="How to Play ${meta.title}" data-cg-instructions="${this.gameType}">
+        <div class="tpw-cg-inst-header">
+          <span class="tpw-cg-inst-dot"></span>
+          <h3 class="tpw-cg-inst-title">How to Play</h3>
+        </div>
+
+        <div class="tpw-cg-inst-section">
+          <span class="tpw-cg-inst-label">Objective</span>
+          <p class="tpw-cg-inst-text">${inst.objective}</p>
+        </div>
+
+        <div class="tpw-cg-inst-section">
+          <span class="tpw-cg-inst-label">Controls</span>
+          <div class="tpw-cg-controls-list">
+            <div class="tpw-cg-control-row">
+              <span class="tpw-cg-device-tag">Desktop</span>
+              <span class="tpw-cg-inst-text">${inst.desktopControls}</span>
+            </div>
+            <div class="tpw-cg-control-row">
+              <span class="tpw-cg-device-tag tpw-cg-device-touch">Mobile / Touch</span>
+              <span class="tpw-cg-inst-text">${inst.touchControls}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tpw-cg-inst-section">
+          <span class="tpw-cg-inst-label">Scoring &amp; Combos</span>
+          <div class="tpw-cg-score-list">${scoreRowsHtml}</div>
+          <p class="tpw-cg-combo-note">${inst.comboRule}</p>
+        </div>
+
+        <div class="tpw-cg-inst-section tpw-cg-payout-box">
+          <span class="tpw-cg-inst-label">Ticket Payout</span>
+          <div class="tpw-cg-payout-formula">${inst.payoutFormula}</div>
+          <div class="tpw-cg-payout-min">${inst.payoutMin}</div>
+          <p class="tpw-cg-payout-redeem">Redeem 🎟 at the <strong>Grand Prize Exchange</strong> booth for wearables &amp; park perks!</p>
+        </div>
+
+        <div class="tpw-cg-inst-section tpw-cg-tip-box">
+          <span class="tpw-cg-inst-label">Pro Tip</span>
+          <p class="tpw-cg-inst-text">${inst.proTip}</p>
+        </div>
+      </aside>
+    `;
+  }
+
   private buildModalDOM(): void {
     const meta = GAME_META[this.gameType];
 
     const overlay = document.createElement('div');
     overlay.className = 'tpw-modal-backdrop tpw-carnival-backdrop';
     overlay.innerHTML = `
-      <div class="tpw-carnival-modal" style="--game-accent: ${meta.accent}">
+      <div class="tpw-carnival-modal tpw-cg-modal" style="--game-accent: ${meta.accent}">
         <div class="tpw-carnival-header">
           <div class="tpw-carnival-title-group">
             <span class="tpw-carnival-badge">CARNIVAL MINI-GAME</span>
@@ -306,9 +731,12 @@ export class CarnivalGameController {
           </div>
           <button type="button" class="tpw-modal-close" aria-label="Close game">&times;</button>
         </div>
-        <div class="tpw-carnival-stage">
-          <canvas class="tpw-carnival-canvas"></canvas>
-          <div class="tpw-carnival-summary is-hidden"></div>
+        <div class="tpw-cg-stage-layout">
+          <div class="tpw-carnival-stage tpw-cg-canvas-wrap">
+            <canvas class="tpw-carnival-canvas tpw-cg-canvas"></canvas>
+            <div class="tpw-carnival-summary is-hidden"></div>
+          </div>
+          ${this.renderInstructionsPanel(meta)}
         </div>
         <div class="tpw-carnival-footer">
           <span class="tpw-carnival-hint">${meta.controlsHint}</span>
@@ -325,6 +753,8 @@ export class CarnivalGameController {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = CANVAS_W * dpr;
       canvas.height = CANVAS_H * dpr;
+      canvas.style.touchAction = 'none';
+      canvas.style.userSelect = 'none';
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.scale(dpr, dpr);
@@ -334,6 +764,8 @@ export class CarnivalGameController {
 
       canvas.addEventListener('pointermove', (e) => this.handlePointerMove(e));
       canvas.addEventListener('pointerdown', (e) => this.handlePointerDown(e));
+      canvas.addEventListener('pointercancel', (e) => this.handlePointerCancel(e));
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     }
 
     this.hudScoreEl = overlay.querySelector('[data-stat="score"]');
@@ -368,6 +800,7 @@ export class CarnivalGameController {
     this.shakeTime = 0;
     this.particles = [];
     this.popups = [];
+    this.activePointerId = null;
 
     if (this.summaryEl) {
       this.summaryEl.classList.add('is-hidden');
@@ -425,6 +858,9 @@ export class CarnivalGameController {
   private finishRound(): void {
     if (this.roundOver) return;
     this.roundOver = true;
+    this.charging = false;
+    this.chargeValue = 0;
+    this.activePointerId = null;
     const tickets = this.computeTicketPayout();
     this.sound?.playTicketWin();
 
@@ -499,56 +935,152 @@ export class CarnivalGameController {
   }
 
   // =========================================================================
-  // INPUT HANDLERS
+  // INPUT HANDLERS (DESKTOP MOUSE / KEYBOARD + FULL MOBILE POINTER EVENTS)
   // =========================================================================
+
+  private getPointerId(e: PointerEvent): number {
+    return typeof e.pointerId === 'number' ? e.pointerId : 0;
+  }
 
   private getCanvasPoint(e: PointerEvent): { x: number; y: number } {
     if (!this.canvas) return { x: CANVAS_W * 0.5, y: CANVAS_H * 0.5 };
     const rect = this.canvas.getBoundingClientRect();
-    const scaleX = CANVAS_W / Math.max(1, rect.width);
-    const scaleY = CANVAS_H / Math.max(1, rect.height);
+    if (rect.width <= 0 || rect.height <= 0) {
+      return {
+        x: Math.max(0, Math.min(CANVAS_W, e.clientX || CANVAS_W * 0.5)),
+        y: Math.max(0, Math.min(CANVAS_H, e.clientY || CANVAS_H * 0.5)),
+      };
+    }
+    const scaleX = CANVAS_W / rect.width;
+    const scaleY = CANVAS_H / rect.height;
     return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY,
+      x: Math.max(0, Math.min(CANVAS_W, (e.clientX - rect.left) * scaleX)),
+      y: Math.max(0, Math.min(CANVAS_H, (e.clientY - rect.top) * scaleY)),
     };
   }
 
-  private handlePointerMove(e: PointerEvent): void {
+  private updatePointerPosition(e: PointerEvent): { x: number; y: number } {
     const pt = this.getCanvasPoint(e);
-    this.mouseX = Math.max(0, Math.min(CANVAS_W, pt.x));
-    this.mouseY = Math.max(0, Math.min(CANVAS_H, pt.y));
-
+    this.mouseX = pt.x;
+    this.mouseY = pt.y;
     if (this.gameType === 'ring_toss') {
-      this.aimNormX = Math.max(-0.92, Math.min(0.92, (this.mouseX / CANVAS_W) * 2 - 1));
+      this.aimNormX = Math.max(-0.92, Math.min(0.92, (pt.x / CANVAS_W) * 2 - 1));
     }
+    return pt;
+  }
+
+  private handlePointerMove(e: PointerEvent): void {
+    const pointerId = this.getPointerId(e);
+    if (this.activePointerId !== null && pointerId !== this.activePointerId) return;
+    if (e.pointerType === 'touch' || this.activePointerId !== null) {
+      e.preventDefault();
+    }
+    this.updatePointerPosition(e);
+  }
+
+  private handleWindowPointerMove(e: PointerEvent): void {
+    if (!this.active || this.activePointerId === null) return;
+    if (e.target === this.canvas) return;
+    const pointerId = this.getPointerId(e);
+    if (pointerId !== this.activePointerId) return;
+    if (e.pointerType === 'touch') {
+      e.preventDefault();
+    }
+    this.updatePointerPosition(e);
   }
 
   private handlePointerDown(e: PointerEvent): void {
     if (this.roundOver) return;
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    const pt = this.getCanvasPoint(e);
-    this.mouseX = pt.x;
-    this.mouseY = pt.y;
+    const pointerId = this.getPointerId(e);
+    const isTouchOrPen = e.pointerType === 'touch' || e.pointerType === 'pen';
 
     if (this.gameType === 'ring_toss') {
-      this.aimNormX = Math.max(-0.92, Math.min(0.92, (this.mouseX / CANVAS_W) * 2 - 1));
+      // Ignore secondary touches while already charging a ring
+      if (this.activePointerId !== null && pointerId !== this.activePointerId) return;
+      e.preventDefault();
+      this.updatePointerPosition(e);
+
       if (this.ringsLeft > 0 && !this.charging) {
+        this.activePointerId = pointerId;
         this.charging = true;
         this.chargeValue = 0.08;
         this.chargeDir = 1;
+        try {
+          this.canvas?.setPointerCapture?.(pointerId);
+        } catch {
+          // Synthetic events or unsupported environments may reject pointer capture
+        }
       }
-    } else if (this.gameType === 'balloon_dart') {
+      return;
+    }
+
+    e.preventDefault();
+    const pt = this.updatePointerPosition(e);
+
+    if (isTouchOrPen) {
+      // Subtle neon tap ring so touch players see immediate aim confirmation
+      this.particles.push({
+        x: pt.x,
+        y: pt.y,
+        vx: 0,
+        vy: 0,
+        size: 6,
+        color: GAME_META[this.gameType].accent,
+        life: 0,
+        maxLife: 0.22,
+        gravity: 0,
+        shape: 'ring',
+        rot: 0,
+        vrot: 0,
+      });
+    }
+
+    if (this.gameType === 'balloon_dart') {
       this.throwDart(pt.x, pt.y);
     } else if (this.gameType === 'shooting_gallery') {
       this.fireGalleryShot(pt.x, pt.y);
     }
   }
 
-  private handlePointerUp(): void {
-    if (!this.active || this.roundOver) return;
-    if (this.gameType === 'ring_toss' && this.charging) {
+  private handlePointerUp(e: PointerEvent): void {
+    if (!this.active) return;
+    const pointerId = this.getPointerId(e);
+    if (this.activePointerId !== null && pointerId !== this.activePointerId) return;
+
+    if (this.activePointerId !== null) {
+      try {
+        this.canvas?.releasePointerCapture?.(this.activePointerId);
+      } catch {
+        // Ignore if not captured
+      }
+      this.activePointerId = null;
+    }
+
+    if (!this.roundOver && this.gameType === 'ring_toss' && this.charging) {
       this.releaseRingToss();
+    }
+  }
+
+  private handlePointerCancel(e: PointerEvent): void {
+    if (!this.active) return;
+    const pointerId = this.getPointerId(e);
+    if (this.activePointerId !== null && pointerId !== this.activePointerId) return;
+
+    if (this.activePointerId !== null) {
+      try {
+        this.canvas?.releasePointerCapture?.(this.activePointerId);
+      } catch {
+        // Ignore if not captured
+      }
+      this.activePointerId = null;
+    }
+
+    // Cancel active charge safely without wasting a ring on interrupted touch gestures
+    if (this.gameType === 'ring_toss' && this.charging) {
+      this.charging = false;
+      this.chargeValue = 0;
     }
   }
 
@@ -971,10 +1503,17 @@ export class CarnivalGameController {
       );
       ctx.stroke();
 
-      // Landing indicator ring when charging
+      // Landing indicator ring when charging (highlights inside FRONT / GOLD sweet spots)
       if (this.charging) {
+        const inFrontZone = this.chargeValue >= 0.36 && this.chargeValue <= 0.5;
+        const inGoldZone = this.chargeValue >= 0.72 && this.chargeValue <= 0.86;
         ctx.setLineDash([]);
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+        ctx.strokeStyle = inGoldZone
+          ? 'rgba(251, 191, 36, 0.95)'
+          : inFrontZone
+            ? 'rgba(34, 211, 197, 0.92)'
+            : 'rgba(251, 191, 36, 0.65)';
+        ctx.lineWidth = inGoldZone || inFrontZone ? 3 : 2;
         ctx.beginPath();
         ctx.ellipse(landProj.sx, landProj.sy, 22 * landProj.scale, 8 * landProj.scale, 0, 0, Math.PI * 2);
         ctx.stroke();

@@ -35,7 +35,7 @@ describe('TextureFactory', () => {
   });
 });
 
-describe('BuildingFactory (All 19 Catalog Buildings & Ride Seat Transforms)', () => {
+describe('BuildingFactory (All 23 Catalog Buildings & Ride Seat Transforms)', () => {
   it('builds, animates, and creates previews for every catalog building type', () => {
     const tf = new TextureFactory();
 

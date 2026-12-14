@@ -4,7 +4,14 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { GraphicsQuality, PARK_HALF_SIZE, TimeOfDay } from '../types';
+import { PARK_ZONES } from '../config/catalog';
+import {
+  GraphicsQuality,
+  PARK_HALF_SIZE,
+  ParkZoneId,
+  TimeClockState,
+  TimeOfDay,
+} from '../types';
 import { TextureFactory } from './TextureFactory';
 
 interface TimePreset {
@@ -34,6 +41,11 @@ interface TimePreset {
   cloudEmissive: THREE.Color;
   waterColor: THREE.Color;
   waterSheen: THREE.Color;
+}
+
+interface ClockKeyframe {
+  hour: number;
+  preset: TimePreset;
 }
 
 const PRESETS: Record<TimeOfDay, TimePreset> = {
@@ -69,8 +81,8 @@ const PRESETS: Record<TimeOfDay, TimePreset> = {
     nightFactor: 0.0,
     exposure: 1.08,
     envIntensity: 0.78,
-    bloomStrength: 0.3,
-    bloomThreshold: 0.84,
+    bloomStrength: 0.28,
+    bloomThreshold: 0.85,
     zenithColor: new THREE.Color('#1468c8'),
     midColor: new THREE.Color('#4dbaf2'),
     horizonColor: new THREE.Color('#c2effc'),
@@ -97,7 +109,7 @@ const PRESETS: Record<TimeOfDay, TimePreset> = {
     nightFactor: 1.0,
     exposure: 1.16,
     envIntensity: 0.3,
-    bloomStrength: 0.65,
+    bloomStrength: 0.62,
     bloomThreshold: 0.74,
     zenithColor: new THREE.Color('#040714'),
     midColor: new THREE.Color('#0c1430'),
@@ -122,6 +134,274 @@ const PRESETS: Record<TimeOfDay, TimePreset> = {
     waterSheen: new THREE.Color('#4c78c8'),
   },
 };
+
+const DAWN_PRESET: TimePreset = {
+  nightFactor: 0.42,
+  exposure: 1.1,
+  envIntensity: 0.58,
+  bloomStrength: 0.36,
+  bloomThreshold: 0.79,
+  zenithColor: new THREE.Color('#22447a'),
+  midColor: new THREE.Color('#d28296'),
+  horizonColor: new THREE.Color('#ffb58a'),
+  groundBounceColor: new THREE.Color('#d48e76'),
+  sunDir: new THREE.Vector3(0.76, 0.24, 0.6).normalize(),
+  sunColor: new THREE.Color('#fff0cc'),
+  sunGlowColor: new THREE.Color('#ff9a68'),
+  sunIntensity: 1.2,
+  dirLightColor: new THREE.Color('#ffd0a6'),
+  dirLightIntensity: 2.35,
+  hemiSkyColor: new THREE.Color('#ffc9b8'),
+  hemiGroundColor: new THREE.Color('#4d624c'),
+  hemiIntensity: 0.84,
+  bounceColor: new THREE.Color('#78c5e5'),
+  bounceIntensity: 0.44,
+  fogColor: new THREE.Color('#e8b29c'),
+  fogDensity: 0.002,
+  cloudColor: new THREE.Color('#ffe0cc'),
+  cloudEmissive: new THREE.Color('#c46d68'),
+  waterColor: new THREE.Color('#187898'),
+  waterSheen: new THREE.Color('#ffae82'),
+};
+
+const MORNING_PRESET: TimePreset = {
+  nightFactor: 0.04,
+  exposure: 1.09,
+  envIntensity: 0.74,
+  bloomStrength: 0.28,
+  bloomThreshold: 0.84,
+  zenithColor: new THREE.Color('#1a70d2'),
+  midColor: new THREE.Color('#64c4f4'),
+  horizonColor: new THREE.Color('#d2f0fa'),
+  groundBounceColor: new THREE.Color('#9ad0eb'),
+  sunDir: new THREE.Vector3(0.68, 0.58, 0.45).normalize(),
+  sunColor: new THREE.Color('#fff7e2'),
+  sunGlowColor: new THREE.Color('#ffe2a8'),
+  sunIntensity: 1.18,
+  dirLightColor: new THREE.Color('#fff1d4'),
+  dirLightIntensity: 2.78,
+  hemiSkyColor: new THREE.Color('#a6e2ff'),
+  hemiGroundColor: new THREE.Color('#5a7a4f'),
+  hemiIntensity: 0.96,
+  bounceColor: new THREE.Color('#ffe0b5'),
+  bounceIntensity: 0.42,
+  fogColor: new THREE.Color('#c4e7f7'),
+  fogDensity: 0.0017,
+  cloudColor: new THREE.Color('#fffaf4'),
+  cloudEmissive: new THREE.Color('#4b677f'),
+  waterColor: new THREE.Color('#0f8eb2'),
+  waterSheen: new THREE.Color('#90ebff'),
+};
+
+const LATE_AFTERNOON_PRESET: TimePreset = {
+  nightFactor: 0.14,
+  exposure: 1.1,
+  envIntensity: 0.72,
+  bloomStrength: 0.32,
+  bloomThreshold: 0.82,
+  zenithColor: new THREE.Color('#165ab8'),
+  midColor: new THREE.Color('#7ca6db'),
+  horizonColor: new THREE.Color('#ffd3a8'),
+  groundBounceColor: new THREE.Color('#c2a596'),
+  sunDir: new THREE.Vector3(-0.34, 0.52, -0.78).normalize(),
+  sunColor: new THREE.Color('#fff2d4'),
+  sunGlowColor: new THREE.Color('#ffba78'),
+  sunIntensity: 1.25,
+  dirLightColor: new THREE.Color('#ffe0b2'),
+  dirLightIntensity: 2.82,
+  hemiSkyColor: new THREE.Color('#bdddf8'),
+  hemiGroundColor: new THREE.Color('#56724c'),
+  hemiIntensity: 0.94,
+  bounceColor: new THREE.Color('#8ecae6'),
+  bounceIntensity: 0.44,
+  fogColor: new THREE.Color('#d8c4b4'),
+  fogDensity: 0.0018,
+  cloudColor: new THREE.Color('#ffeedb'),
+  cloudEmissive: new THREE.Color('#885c54'),
+  waterColor: new THREE.Color('#1282a2'),
+  waterSheen: new THREE.Color('#ffc48c'),
+};
+
+const DUSK_PRESET: TimePreset = {
+  nightFactor: 0.78,
+  exposure: 1.15,
+  envIntensity: 0.42,
+  bloomStrength: 0.54,
+  bloomThreshold: 0.75,
+  zenithColor: new THREE.Color('#0c1738'),
+  midColor: new THREE.Color('#4c2b5e'),
+  horizonColor: new THREE.Color('#c9586a'),
+  groundBounceColor: new THREE.Color('#5c2e4a'),
+  sunDir: new THREE.Vector3(-0.52, 0.32, -0.79).normalize(),
+  sunColor: new THREE.Color('#ffd6b0'),
+  sunGlowColor: new THREE.Color('#ff5e78'),
+  sunIntensity: 0.65,
+  dirLightColor: new THREE.Color('#d29ec6'),
+  dirLightIntensity: 1.45,
+  hemiSkyColor: new THREE.Color('#6a558c'),
+  hemiGroundColor: new THREE.Color('#272b38'),
+  hemiIntensity: 0.64,
+  bounceColor: new THREE.Color('#ff5ea8'),
+  bounceIntensity: 0.36,
+  fogColor: new THREE.Color('#4a3154'),
+  fogDensity: 0.0027,
+  cloudColor: new THREE.Color('#6d466c'),
+  cloudEmissive: new THREE.Color('#562848'),
+  waterColor: new THREE.Color('#0c3858'),
+  waterSheen: new THREE.Color('#c86898'),
+};
+
+// Seamless 24-hour atmospheric keyframe ring (wraps cleanly from 24.0 -> 0.0)
+const CLOCK_KEYFRAMES: ClockKeyframe[] = [
+  { hour: 0.0, preset: PRESETS.night },
+  { hour: 4.8, preset: PRESETS.night },
+  { hour: 6.3, preset: DAWN_PRESET },
+  { hour: 8.6, preset: MORNING_PRESET },
+  { hour: 12.5, preset: PRESETS.day },
+  { hour: 16.0, preset: LATE_AFTERNOON_PRESET },
+  { hour: 17.8, preset: PRESETS.golden },
+  { hour: 19.3, preset: DUSK_PRESET },
+  { hour: 20.6, preset: PRESETS.night },
+  { hour: 24.0, preset: PRESETS.night },
+];
+
+// Natural theme park guest attendance rhythm by hour of day:
+// Early morning (6-9): 0.38..0.55 | Peak midday/afternoon (10-16): 0.88..1.0
+// Golden hour sunset (16-19.5): 0.78..0.90 | Late night (20-5): 0.42..0.55
+const GUEST_RATIO_CURVE: Array<[number, number]> = [
+  [0.0, 0.44],
+  [3.0, 0.42],
+  [5.0, 0.42],
+  [6.0, 0.4],
+  [7.5, 0.46],
+  [9.0, 0.55],
+  [10.0, 0.88],
+  [13.0, 1.0],
+  [16.0, 0.9],
+  [17.8, 0.85],
+  [19.5, 0.78],
+  [20.0, 0.55],
+  [22.0, 0.48],
+  [24.0, 0.44],
+];
+
+function clonePreset(src: TimePreset): TimePreset {
+  return {
+    nightFactor: src.nightFactor,
+    exposure: src.exposure,
+    envIntensity: src.envIntensity,
+    bloomStrength: src.bloomStrength,
+    bloomThreshold: src.bloomThreshold,
+    zenithColor: src.zenithColor.clone(),
+    midColor: src.midColor.clone(),
+    horizonColor: src.horizonColor.clone(),
+    groundBounceColor: src.groundBounceColor.clone(),
+    sunDir: src.sunDir.clone(),
+    sunColor: src.sunColor.clone(),
+    sunGlowColor: src.sunGlowColor.clone(),
+    sunIntensity: src.sunIntensity,
+    dirLightColor: src.dirLightColor.clone(),
+    dirLightIntensity: src.dirLightIntensity,
+    hemiSkyColor: src.hemiSkyColor.clone(),
+    hemiGroundColor: src.hemiGroundColor.clone(),
+    hemiIntensity: src.hemiIntensity,
+    bounceColor: src.bounceColor.clone(),
+    bounceIntensity: src.bounceIntensity,
+    fogColor: src.fogColor.clone(),
+    fogDensity: src.fogDensity,
+    cloudColor: src.cloudColor.clone(),
+    cloudEmissive: src.cloudEmissive.clone(),
+    waterColor: src.waterColor.clone(),
+    waterSheen: src.waterSheen.clone(),
+  };
+}
+
+function evalClockPreset(hourRaw: number, out: TimePreset): TimePreset {
+  const h = ((hourRaw % 24) + 24) % 24;
+  let idx = 0;
+  for (let i = 0; i < CLOCK_KEYFRAMES.length - 1; i++) {
+    if (h >= CLOCK_KEYFRAMES[i].hour && h <= CLOCK_KEYFRAMES[i + 1].hour) {
+      idx = i;
+      break;
+    }
+  }
+  const kf0 = CLOCK_KEYFRAMES[idx];
+  const kf1 = CLOCK_KEYFRAMES[idx + 1];
+  const span = Math.max(0.0001, kf1.hour - kf0.hour);
+  const rawT = THREE.MathUtils.clamp((h - kf0.hour) / span, 0, 1);
+  // Smoothstep easing for cinematic sky & lighting transitions
+  const t = rawT * rawT * (3 - 2 * rawT);
+
+  const a = kf0.preset;
+  const b = kf1.preset;
+  out.nightFactor = THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t);
+  out.exposure = THREE.MathUtils.lerp(a.exposure, b.exposure, t);
+  out.envIntensity = THREE.MathUtils.lerp(a.envIntensity, b.envIntensity, t);
+  out.bloomStrength = THREE.MathUtils.lerp(a.bloomStrength, b.bloomStrength, t);
+  out.bloomThreshold = THREE.MathUtils.lerp(a.bloomThreshold, b.bloomThreshold, t);
+  out.zenithColor.copy(a.zenithColor).lerp(b.zenithColor, t);
+  out.midColor.copy(a.midColor).lerp(b.midColor, t);
+  out.horizonColor.copy(a.horizonColor).lerp(b.horizonColor, t);
+  out.groundBounceColor.copy(a.groundBounceColor).lerp(b.groundBounceColor, t);
+  out.sunDir.copy(a.sunDir).lerp(b.sunDir, t).normalize();
+  out.sunColor.copy(a.sunColor).lerp(b.sunColor, t);
+  out.sunGlowColor.copy(a.sunGlowColor).lerp(b.sunGlowColor, t);
+  out.sunIntensity = THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, t);
+  out.dirLightColor.copy(a.dirLightColor).lerp(b.dirLightColor, t);
+  out.dirLightIntensity = THREE.MathUtils.lerp(a.dirLightIntensity, b.dirLightIntensity, t);
+  out.hemiSkyColor.copy(a.hemiSkyColor).lerp(b.hemiSkyColor, t);
+  out.hemiGroundColor.copy(a.hemiGroundColor).lerp(b.hemiGroundColor, t);
+  out.hemiIntensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, t);
+  out.bounceColor.copy(a.bounceColor).lerp(b.bounceColor, t);
+  out.bounceIntensity = THREE.MathUtils.lerp(a.bounceIntensity, b.bounceIntensity, t);
+  out.fogColor.copy(a.fogColor).lerp(b.fogColor, t);
+  out.fogDensity = THREE.MathUtils.lerp(a.fogDensity, b.fogDensity, t);
+  out.cloudColor.copy(a.cloudColor).lerp(b.cloudColor, t);
+  out.cloudEmissive.copy(a.cloudEmissive).lerp(b.cloudEmissive, t);
+  out.waterColor.copy(a.waterColor).lerp(b.waterColor, t);
+  out.waterSheen.copy(a.waterSheen).lerp(b.waterSheen, t);
+  return out;
+}
+
+function computeTargetGuestRatio(hourRaw: number): number {
+  const h = ((hourRaw % 24) + 24) % 24;
+  for (let i = 0; i < GUEST_RATIO_CURVE.length - 1; i++) {
+    const [h0, r0] = GUEST_RATIO_CURVE[i];
+    const [h1, r1] = GUEST_RATIO_CURVE[i + 1];
+    if (h >= h0 && h <= h1) {
+      const t = h1 > h0 ? (h - h0) / (h1 - h0) : 0;
+      const smooth = t * t * (3 - 2 * t);
+      return THREE.MathUtils.lerp(r0, r1, smooth);
+    }
+  }
+  return 0.75;
+}
+
+function formatHour24(hourRaw: number): string {
+  const normalized = ((hourRaw % 24) + 24) % 24;
+  const totalMinutes = Math.floor(normalized * 60);
+  const h24 = Math.floor(totalMinutes / 60) % 24;
+  const mins = totalMinutes % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${mins.toString().padStart(2, '0')} ${ampm}`;
+}
+
+function getPeriodLabel(hourRaw: number): string {
+  const h = ((hourRaw % 24) + 24) % 24;
+  if (h >= 5 && h < 6) return 'Dawn';
+  if (h >= 6 && h < 10) return 'Morning';
+  if (h >= 10 && h < 16) return 'Peak Day';
+  if (h >= 16 && h < 19.5) return 'Golden Hour';
+  return 'Neon Night';
+}
+
+function hourToTimeOfDay(hourRaw: number): TimeOfDay {
+  const h = ((hourRaw % 24) + 24) % 24;
+  if (h >= 7.5 && h < 16.0) return 'day';
+  if ((h >= 16.0 && h < 19.5) || (h >= 5.5 && h < 7.5)) return 'golden';
+  return 'night';
+}
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
@@ -181,7 +461,7 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float sunDisc = smoothstep(0.9985, 0.9994, sunDot) * 2.4;
     skyColor += (uSunGlowColor * (mieWide + mieTight) + uSunColor * sunDisc) * uSunIntensity * dayGoldenMask;
 
-    // Subtle Vice-City coastal neon horizon glow at night
+    // Subtle coastal neon horizon glow at night
     float nightGlow = smoothstep(0.35, 1.0, uNightFactor);
     if (nightGlow > 0.01) {
       float coastalAzimuth = smoothstep(-0.2, 0.85, -dir.z);
@@ -228,12 +508,26 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
 const PARTICLE_COLOR_WARM = new THREE.Color('#ffcf96');
 const PARTICLE_COLOR_FIREFLY = new THREE.Color('#ffe07a');
+const HOURS_PER_SECOND = 24 / 240; // 1 full 24h day every ~240s
 
-interface CloudCluster {
-  group: THREE.Group;
-  speed: number;
+interface CloudClusterMeta {
+  x: number;
   baseY: number;
+  z: number;
+  cosR: number;
+  sinR: number;
+  speed: number;
   phase: number;
+}
+
+interface CloudPuffMeta {
+  clusterIdx: number;
+  lx: number;
+  ly: number;
+  lz: number;
+  sx: number;
+  sy: number;
+  sz: number;
 }
 
 interface FloatingParticle {
@@ -255,9 +549,10 @@ function deterministicRand(seed: number): () => number {
 }
 
 /**
- * Manages the GTA6-inspired coastal sky, lighting, PMREM reflections,
- * park ground, boardwalk, ocean, Vice-City skyline, grand entrance archway,
- * atmospheric particles, and ACES + UnrealBloom post-processing pipeline.
+ * Manages the dynamic 24-hour coastal sky, lighting, PMREM reflections,
+ * park ground, boardwalk, ocean, distant skyline, grand entrance archway,
+ * 4 themed zone totem signposts, atmospheric particles, instanced scenery,
+ * and adaptive ACES + half-res UnrealBloom post-processing pipeline.
  */
 export class EnvironmentManager {
   private readonly renderer: THREE.WebGLRenderer;
@@ -267,6 +562,9 @@ export class EnvironmentManager {
 
   private readonly rootGroup = new THREE.Group();
   private readonly disposables: Array<{ dispose: () => void }> = [];
+
+  /** Optional callback fired when the Real-Time Adaptive FPS Guard steps quality down */
+  public onQualityAutoChanged?: (q: GraphicsQuality) => void;
 
   // Post-processing
   private composer!: EffectComposer;
@@ -300,9 +598,12 @@ export class EnvironmentManager {
   private hemiLight!: THREE.HemisphereLight;
   private bounceLight!: THREE.DirectionalLight;
 
-  // Clouds
-  private cloudClusters: CloudCluster[] = [];
+  // Instanced Clouds (single draw call!)
+  private cloudClusters: CloudClusterMeta[] = [];
+  private cloudPuffs: CloudPuffMeta[] = [];
+  private cloudInst!: THREE.InstancedMesh;
   private cloudMaterial!: THREE.MeshStandardMaterial;
+  private readonly cloudDummy = new THREE.Object3D();
 
   // Ground & Ocean
   private groundMesh!: THREE.Mesh;
@@ -314,11 +615,11 @@ export class EnvironmentManager {
 
   // Dynamic night-lit materials & animated props
   private skylineWindowMat!: THREE.MeshStandardMaterial;
-  private skylineBeaconMats: THREE.MeshStandardMaterial[] = [];
+  private skylineBeaconMat!: THREE.MeshStandardMaterial;
   private lanternMats: THREE.MeshStandardMaterial[] = [];
   private archBulbMats: THREE.MeshStandardMaterial[] = [];
   private archNeonMats: THREE.MeshStandardMaterial[] = [];
-  private archSignMat!: THREE.MeshStandardMaterial;
+  private signMats: THREE.MeshStandardMaterial[] = [];
 
   // Ambient floating particles
   private particlePoints!: THREE.Points;
@@ -326,12 +627,20 @@ export class EnvironmentManager {
   private particleMaterial!: THREE.PointsMaterial;
   private particles: FloatingParticle[] = [];
 
-  // State
+  // Live 24-hour Time Clock state (starts at 16.4 = 4:24 PM late-afternoon -> Golden Hour)
+  private hour24 = 16.4;
+  private autoTimeCycle = true;
   private currentTimeOfDay: TimeOfDay = 'golden';
-  private quality: GraphicsQuality = 'ultra';
+  private readonly evalTarget: TimePreset = clonePreset(PRESETS.golden);
+
+  // Graphics Quality & Adaptive FPS Guard state
+  private quality: GraphicsQuality = 'high';
   private isSoftwareRenderer = false;
   private viewportWidth: number;
   private viewportHeight: number;
+  private rollingFrameMs = 16.67;
+  private lowFpsDuration = 0;
+  private fpsGuardCooldown = 2.5;
 
   // Smoothly interpolated live parameters
   private nightFactor = PRESETS.golden.nightFactor;
@@ -351,12 +660,15 @@ export class EnvironmentManager {
     this.scene = scene;
     this.camera = camera;
     this.textures = textures;
-    this.isSoftwareRenderer = this.detectSoftwareRenderer();
 
     const size = new THREE.Vector2();
     renderer.getSize(size);
     this.viewportWidth = Math.max(1, size.x || window.innerWidth || 1280);
     this.viewportHeight = Math.max(1, size.y || window.innerHeight || 720);
+
+    const gpuInfo = this.detectGpuProfile();
+    this.isSoftwareRenderer = gpuInfo.isSoftware;
+    this.quality = gpuInfo.defaultQuality;
 
     this.rootGroup.name = 'EnvironmentRoot';
     this.scene.add(this.rootGroup);
@@ -369,37 +681,96 @@ export class EnvironmentManager {
     this.setupGroundAndCoast();
     this.setupPerimeterFenceAndPalms();
     this.setupEntranceArchway();
+    this.setupZoneTotemSignposts();
     this.setupDistantSkyline();
     this.setupAmbientParticles();
     this.setupPostProcessing();
 
-    // Apply initial preset immediately
-    this.applyImmediatePreset(PRESETS.golden);
+    // Evaluate and apply initial 16.4 (4:24 PM) state immediately
+    evalClockPreset(this.hour24, this.evalTarget);
+    this.currentTimeOfDay = hourToTimeOfDay(this.hour24);
+    this.applyImmediatePreset(this.evalTarget);
   }
 
-  private detectSoftwareRenderer(): boolean {
+  private detectGpuProfile(): {
+    isSoftware: boolean;
+    defaultQuality: GraphicsQuality;
+  } {
+    let raw = '';
     try {
       const gl = this.renderer.getContext();
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      const raw = dbg
+      raw = dbg
         ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
         : String(gl.getParameter(gl.RENDERER) || '');
-      return /swiftshader|llvmpipe|software|mesa offscreen/i.test(raw);
     } catch {
-      return false;
+      raw = '';
     }
+
+    const isSoftware = /swiftshader|llvmpipe|software|mesa offscreen|microsoft basic render/i.test(
+      raw
+    );
+    const isIntegrated =
+      /intel|iris|uhd|hd graphics|vega|radeon\(tm\) graphics|amd radeon graphics|apple gpu|apple m\d|mali|adreno|powervr/i.test(
+        raw
+      );
+    const isDiscrete =
+      /nvidia|geforce|rtx|gtx|quadro|radeon rx|radeon pro|rx \d|arc a\d/i.test(raw);
+    const cssPixels = this.viewportWidth * this.viewportHeight;
+
+    // Default to 'high' on integrated GPUs, large HiDPI viewports (>1.8M CSS px),
+    // software WebGL, or masked privacy strings; reserve 'ultra' default for discrete desktop GPUs.
+    const defaultQuality: GraphicsQuality =
+      isSoftware || isIntegrated || cssPixels > 1_800_000 || !isDiscrete ? 'high' : 'ultra';
+
+    return { isSoftware, defaultQuality };
+  }
+
+  private getQualityConfig(q: GraphicsQuality): {
+    maxDpr: number;
+    shadowRes: number;
+    shadowType: THREE.ShadowMapType;
+    samples: number;
+  } {
+    if (q === 'perf') {
+      return {
+        maxDpr: 1.0,
+        shadowRes: 512,
+        shadowType: THREE.PCFShadowMap,
+        samples: 0,
+      };
+    }
+    if (q === 'high') {
+      return {
+        maxDpr: this.isSoftwareRenderer ? 1.0 : 1.25,
+        shadowRes: this.isSoftwareRenderer ? 512 : 1024,
+        shadowType: THREE.PCFShadowMap,
+        samples: 0,
+      };
+    }
+    return {
+      maxDpr: this.isSoftwareRenderer ? 1.0 : 1.5,
+      shadowRes: this.isSoftwareRenderer ? 1024 : 1536,
+      shadowType: this.isSoftwareRenderer ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap,
+      samples: this.isSoftwareRenderer ? 0 : 2,
+    };
+  }
+
+  private getHalfResBloomSize(): { w: number; h: number } {
+    return {
+      w: Math.max(1, Math.floor(this.viewportWidth / 2)),
+      h: Math.max(1, Math.floor(this.viewportHeight / 2)),
+    };
   }
 
   private configureRenderer(): void {
+    const cfg = this.getQualityConfig(this.quality);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = PRESETS.golden.exposure;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = this.isSoftwareRenderer
-      ? THREE.PCFShadowMap
-      : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = cfg.shadowType;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    const maxDpr = this.isSoftwareRenderer ? 1 : 2;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.maxDpr));
   }
 
   private setupEnvironmentMap(): void {
@@ -430,7 +801,7 @@ export class EnvironmentManager {
       uTime: { value: 0 },
     };
 
-    const skyGeo = new THREE.SphereGeometry(520, 48, 32);
+    const skyGeo = new THREE.SphereGeometry(520, 40, 24);
     const skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -452,12 +823,12 @@ export class EnvironmentManager {
 
   private setupLights(): void {
     const p = PRESETS.golden;
+    const cfg = this.getQualityConfig(this.quality);
 
     this.sunLight = new THREE.DirectionalLight(p.dirLightColor, p.dirLightIntensity);
     this.sunLight.position.copy(p.sunDir).multiplyScalar(118);
     this.sunLight.castShadow = true;
-    const initShadowRes = this.isSoftwareRenderer ? 1024 : 2048;
-    this.sunLight.shadow.mapSize.set(initShadowRes, initShadowRes);
+    this.sunLight.shadow.mapSize.set(cfg.shadowRes, cfg.shadowRes);
     this.sunLight.shadow.camera.left = -76;
     this.sunLight.shadow.camera.right = 76;
     this.sunLight.shadow.camera.top = 76;
@@ -469,7 +840,11 @@ export class EnvironmentManager {
     this.rootGroup.add(this.sunLight);
     this.rootGroup.add(this.sunLight.target);
 
-    this.hemiLight = new THREE.HemisphereLight(p.hemiSkyColor, p.hemiGroundColor, p.hemiIntensity);
+    this.hemiLight = new THREE.HemisphereLight(
+      p.hemiSkyColor,
+      p.hemiGroundColor,
+      p.hemiIntensity
+    );
     this.rootGroup.add(this.hemiLight);
 
     // Warm/cool atmospheric bounce fill from opposite azimuth
@@ -479,6 +854,9 @@ export class EnvironmentManager {
     this.rootGroup.add(this.bounceLight);
   }
 
+  /**
+   * All drifting coastal cloud clusters batched into 1 InstancedMesh (~100 draw calls -> 1).
+   */
   private setupClouds(): void {
     const rand = deterministicRand(90210);
     const puffGeo = new THREE.IcosahedronGeometry(1, 2);
@@ -496,36 +874,59 @@ export class EnvironmentManager {
 
     const cloudCount = 18;
     for (let i = 0; i < cloudCount; i++) {
-      const cluster = new THREE.Group();
       const angle = (i / cloudCount) * Math.PI * 2 + (rand() - 0.5) * 0.28;
       const radius = 105 + rand() * 195;
       const baseY = 58 + rand() * 36;
+      const rotY = rand() * Math.PI * 2;
+      const clusterIdx = this.cloudClusters.length;
 
-      cluster.position.set(Math.cos(angle) * radius, baseY, Math.sin(angle) * radius);
-      cluster.rotation.y = rand() * Math.PI * 2;
+      this.cloudClusters.push({
+        x: Math.cos(angle) * radius,
+        baseY,
+        z: Math.sin(angle) * radius,
+        cosR: Math.cos(rotY),
+        sinR: Math.sin(rotY),
+        speed: 0.55 + rand() * 0.95,
+        phase: rand() * Math.PI * 2,
+      });
 
       const puffs = 4 + Math.floor(rand() * 4);
       for (let j = 0; j < puffs; j++) {
-        const mesh = new THREE.Mesh(puffGeo, this.cloudMaterial);
-        const rx = (rand() - 0.5) * 24;
-        const ry = (rand() - 0.35) * 4.5;
-        const rz = (rand() - 0.5) * 12;
-        const sx = 8 + rand() * 11;
-        const sy = 3.2 + rand() * 4.2;
-        const sz = 6 + rand() * 8;
-        mesh.position.set(rx, ry, rz);
-        mesh.scale.set(sx, sy, sz);
-        cluster.add(mesh);
+        this.cloudPuffs.push({
+          clusterIdx,
+          lx: (rand() - 0.5) * 24,
+          ly: (rand() - 0.35) * 4.5,
+          lz: (rand() - 0.5) * 12,
+          sx: 8 + rand() * 11,
+          sy: 3.2 + rand() * 4.2,
+          sz: 6 + rand() * 8,
+        });
       }
-
-      this.rootGroup.add(cluster);
-      this.cloudClusters.push({
-        group: cluster,
-        speed: 0.55 + rand() * 0.95,
-        baseY,
-        phase: rand() * Math.PI * 2,
-      });
     }
+
+    this.cloudInst = new THREE.InstancedMesh(puffGeo, this.cloudMaterial, this.cloudPuffs.length);
+    this.cloudInst.castShadow = false;
+    this.cloudInst.receiveShadow = false;
+    this.cloudInst.frustumCulled = false;
+    this.syncCloudInstances(0);
+    this.rootGroup.add(this.cloudInst);
+  }
+
+  private syncCloudInstances(elapsed: number): void {
+    const dummy = this.cloudDummy;
+    dummy.rotation.set(0, 0, 0);
+    for (let i = 0; i < this.cloudPuffs.length; i++) {
+      const p = this.cloudPuffs[i];
+      const c = this.cloudClusters[p.clusterIdx];
+      const cy = c.baseY + Math.sin(elapsed * 0.25 + c.phase) * 0.9;
+      const rx = p.lx * c.cosR + p.lz * c.sinR;
+      const rz = -p.lx * c.sinR + p.lz * c.cosR;
+      dummy.position.set(c.x + rx, cy + p.ly, c.z + rz);
+      dummy.scale.set(p.sx, p.sy, p.sz);
+      dummy.updateMatrix();
+      this.cloudInst.setMatrixAt(i, dummy.matrix);
+    }
+    this.cloudInst.instanceMatrix.needsUpdate = true;
   }
 
   private createWaterBumpTexture(): THREE.CanvasTexture {
@@ -594,6 +995,7 @@ export class EnvironmentManager {
     this.groundMesh.name = 'ParkGroundPlane';
     this.groundMesh.rotation.x = -Math.PI / 2;
     this.groundMesh.position.y = 0;
+    this.groundMesh.castShadow = false;
     this.groundMesh.receiveShadow = true;
     this.rootGroup.add(this.groundMesh);
     this.disposables.push(grassMap, grassBump, groundGeo, groundMat);
@@ -618,6 +1020,7 @@ export class EnvironmentManager {
     });
     const apronMesh = new THREE.Mesh(apronGeo, apronMat);
     apronMesh.position.y = -0.46; // Top face at y = -0.035 (cleanly below park grass at y = 0)
+    apronMesh.castShadow = false;
     apronMesh.receiveShadow = true;
     this.rootGroup.add(apronMesh);
     this.disposables.push(bwMap, bwBump, apronGeo, apronMat);
@@ -631,6 +1034,7 @@ export class EnvironmentManager {
     });
     const rimMesh = new THREE.Mesh(rimGeo, rimMat);
     rimMesh.position.y = -0.68;
+    rimMesh.castShadow = false;
     rimMesh.receiveShadow = true;
     this.rootGroup.add(rimMesh);
     this.disposables.push(rimGeo, rimMat);
@@ -654,6 +1058,7 @@ export class EnvironmentManager {
     });
     const entryPlaza = new THREE.Mesh(entryPlazaGeo, entryPlazaMat);
     entryPlaza.position.set(0, -0.27, PARK_HALF_SIZE + 14);
+    entryPlaza.castShadow = false;
     entryPlaza.receiveShadow = true;
     this.rootGroup.add(entryPlaza);
     this.disposables.push(entryMap, entryBump, entryPlazaGeo, entryPlazaMat);
@@ -667,6 +1072,7 @@ export class EnvironmentManager {
     });
     const beachMesh = new THREE.Mesh(beachGeo, beachMat);
     beachMesh.position.set(0, -1.52, 4);
+    beachMesh.castShadow = false;
     beachMesh.receiveShadow = true;
     this.rootGroup.add(beachMesh);
     this.disposables.push(beachGeo, beachMat);
@@ -682,6 +1088,7 @@ export class EnvironmentManager {
     this.foamMesh = new THREE.Mesh(foamGeo, this.foamMaterial);
     this.foamMesh.rotation.x = -Math.PI / 2;
     this.foamMesh.position.set(0, -1.29, 4);
+    this.foamMesh.castShadow = false;
     this.rootGroup.add(this.foamMesh);
     this.disposables.push(foamGeo, this.foamMaterial);
 
@@ -703,11 +1110,15 @@ export class EnvironmentManager {
     this.waterMesh = new THREE.Mesh(waterGeo, this.waterMaterial);
     this.waterMesh.rotation.x = -Math.PI / 2;
     this.waterMesh.position.y = -1.35;
+    this.waterMesh.castShadow = false;
     this.waterMesh.receiveShadow = true;
     this.rootGroup.add(this.waterMesh);
     this.disposables.push(waterGeo, this.waterMaterial);
   }
 
+  /**
+   * Park perimeter fence batched into 5 InstancedMeshes (~731 draw calls -> 5!).
+   */
   private setupPerimeterFenceAndPalms(): void {
     const half = PARK_HALF_SIZE + 0.35; // 64.35m, neatly framing the 128m park
     const fenceGroup = new THREE.Group();
@@ -737,10 +1148,12 @@ export class EnvironmentManager {
     });
     this.lanternMats.push(lanternMat);
 
+    const span = 8; // 8m between stone pillars => 16 bays per 128m side
     const pillarGeo = new THREE.BoxGeometry(0.75, 2.0, 0.75);
     const capGeo = new THREE.BoxGeometry(0.92, 0.2, 0.92);
     const lanternGeo = new THREE.CylinderGeometry(0.18, 0.14, 0.36, 8);
     const picketGeo = new THREE.BoxGeometry(0.11, 1.35, 0.11);
+    const railGeo = new THREE.BoxGeometry(0.16, 0.14, span - 0.6);
 
     this.disposables.push(
       pillarMat,
@@ -750,13 +1163,14 @@ export class EnvironmentManager {
       pillarGeo,
       capGeo,
       lanternGeo,
-      picketGeo
+      picketGeo,
+      railGeo
     );
 
-    const span = 8; // 8m between stone pillars => 16 bays per 128m side
     const pillarPositions: Array<[number, number, boolean]> = [];
+    const railTransforms: Array<[number, number, number, number]> = [];
+    const picketPositions: Array<[number, number]> = [];
 
-    // Build fence segments along all 4 sides, leaving South entrance gap x in [-11.5, 11.5]
     const buildFenceEdge = (
       x1: number,
       z1: number,
@@ -787,27 +1201,13 @@ export class EnvironmentManager {
           const mz = pz + uz * (span * 0.5);
           if (skipCenterEntrance && Math.abs(mx) < 12.0) continue;
 
-          // Top & bottom horizontal white rails
-          const railGeo = new THREE.BoxGeometry(0.16, 0.14, span - 0.6);
-          this.disposables.push(railGeo);
+          railTransforms.push([mx, 0.45, mz, rotY]);
+          railTransforms.push([mx, 1.38, mz, rotY]);
 
-          for (const ry of [0.45, 1.38]) {
-            const rail = new THREE.Mesh(railGeo, railMat);
-            rail.position.set(mx, ry, mz);
-            rail.rotation.y = rotY;
-            rail.castShadow = true;
-            rail.receiveShadow = true;
-            fenceGroup.add(rail);
-          }
-
-          // Vertical white coastal pickets along the bay
           const picketCount = 7;
           for (let p = 1; p <= picketCount; p++) {
             const t = p / (picketCount + 1);
-            const picket = new THREE.Mesh(picketGeo, railMat);
-            picket.position.set(px + ux * (span * t), 0.85, pz + uz * (span * t));
-            picket.castShadow = true;
-            fenceGroup.add(picket);
+            picketPositions.push([px + ux * (span * t), pz + uz * (span * t)]);
           }
         }
       }
@@ -819,28 +1219,86 @@ export class EnvironmentManager {
     buildFenceEdge(-half, half, half, half, true); // South (with entrance gap)
 
     // Deduplicate corner pillars
+    const uniquePillars: Array<[number, number, boolean]> = [];
     const seen = new Set<string>();
-    for (const [px, pz, hasLantern] of pillarPositions) {
-      const key = `${Math.round(px)},${Math.round(pz)}`;
+    for (const entry of pillarPositions) {
+      const key = `${Math.round(entry[0])},${Math.round(entry[1])}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      uniquePillars.push(entry);
+    }
 
-      const pillar = new THREE.Mesh(pillarGeo, pillarMat);
-      pillar.position.set(px, 1.0, pz);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
-      fenceGroup.add(pillar);
+    const dummy = new THREE.Object3D();
 
-      const cap = new THREE.Mesh(capGeo, capMat);
-      cap.position.set(px, 2.08, pz);
-      cap.castShadow = true;
-      fenceGroup.add(cap);
+    // 1. Horizontal Rails InstancedMesh
+    const railsInst = new THREE.InstancedMesh(railGeo, railMat, railTransforms.length);
+    for (let i = 0; i < railTransforms.length; i++) {
+      const [rx, ry, rz, rotY] = railTransforms[i];
+      dummy.position.set(rx, ry, rz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      railsInst.setMatrixAt(i, dummy.matrix);
+    }
+    railsInst.instanceMatrix.needsUpdate = true;
+    railsInst.castShadow = false;
+    railsInst.receiveShadow = true;
+    fenceGroup.add(railsInst);
 
-      if (hasLantern) {
-        const lantern = new THREE.Mesh(lanternGeo, lanternMat);
-        lantern.position.set(px, 2.36, pz);
-        fenceGroup.add(lantern);
+    // 2. Vertical Pickets InstancedMesh
+    const picketsInst = new THREE.InstancedMesh(picketGeo, railMat, picketPositions.length);
+    dummy.rotation.set(0, 0, 0);
+    for (let i = 0; i < picketPositions.length; i++) {
+      const [px, pz] = picketPositions[i];
+      dummy.position.set(px, 0.85, pz);
+      dummy.updateMatrix();
+      picketsInst.setMatrixAt(i, dummy.matrix);
+    }
+    picketsInst.instanceMatrix.needsUpdate = true;
+    picketsInst.castShadow = false;
+    picketsInst.receiveShadow = false;
+    fenceGroup.add(picketsInst);
+
+    // 3. Stone Pillars + 4. Caps + 5. Glowing Lanterns InstancedMeshes
+    const lanternPositions: Array<[number, number]> = [];
+    const pillarsInst = new THREE.InstancedMesh(pillarGeo, pillarMat, uniquePillars.length);
+    const capsInst = new THREE.InstancedMesh(capGeo, capMat, uniquePillars.length);
+    for (let i = 0; i < uniquePillars.length; i++) {
+      const [px, pz, hasLantern] = uniquePillars[i];
+      dummy.position.set(px, 1.0, pz);
+      dummy.updateMatrix();
+      pillarsInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, 2.08, pz);
+      dummy.updateMatrix();
+      capsInst.setMatrixAt(i, dummy.matrix);
+
+      if (hasLantern) lanternPositions.push([px, pz]);
+    }
+    pillarsInst.instanceMatrix.needsUpdate = true;
+    pillarsInst.castShadow = true;
+    pillarsInst.receiveShadow = true;
+    capsInst.instanceMatrix.needsUpdate = true;
+    capsInst.castShadow = false;
+    capsInst.receiveShadow = true;
+    fenceGroup.add(pillarsInst, capsInst);
+
+    if (lanternPositions.length > 0) {
+      const lanternsInst = new THREE.InstancedMesh(
+        lanternGeo,
+        lanternMat,
+        lanternPositions.length
+      );
+      for (let i = 0; i < lanternPositions.length; i++) {
+        const [px, pz] = lanternPositions[i];
+        dummy.position.set(px, 2.36, pz);
+        dummy.updateMatrix();
+        lanternsInst.setMatrixAt(i, dummy.matrix);
       }
+      lanternsInst.instanceMatrix.needsUpdate = true;
+      lanternsInst.castShadow = false;
+      lanternsInst.receiveShadow = false;
+      fenceGroup.add(lanternsInst);
     }
 
     this.rootGroup.add(fenceGroup);
@@ -849,10 +1307,11 @@ export class EnvironmentManager {
     this.addOuterCoastalPalms();
   }
 
+  /**
+   * 22 outer beach palms batched into 2 InstancedMeshes (242 draw calls -> 2!).
+   */
   private addOuterCoastalPalms(): void {
     const rand = deterministicRand(44112);
-    const palmGroup = new THREE.Group();
-    palmGroup.name = 'CoastalOuterPalms';
 
     const trunkMat = new THREE.MeshStandardMaterial({
       color: '#8c694b',
@@ -882,11 +1341,30 @@ export class EnvironmentManager {
       [78, -42], [82, -12], [79, 18], [80, 46],
     ];
 
-    for (const [px, pz] of spots) {
-      const tree = new THREE.Group();
-      const groundY = Math.abs(px) < 71 && Math.abs(pz) < 71 ? -0.05 : -0.78;
-      tree.position.set(px, groundY, pz);
+    const segmentsPerTree = 4;
+    const frondsPerTree = 7;
+    const trunksInst = new THREE.InstancedMesh(
+      trunkSegGeo,
+      trunkMat,
+      spots.length * segmentsPerTree
+    );
+    const frondsInst = new THREE.InstancedMesh(
+      frondGeo,
+      frondMat,
+      spots.length * frondsPerTree
+    );
 
+    const dummy = new THREE.Object3D();
+    const crownMatrix = new THREE.Matrix4();
+    const holderMatrix = new THREE.Matrix4();
+    const frondLocalMatrix = new THREE.Matrix4();
+    const finalMatrix = new THREE.Matrix4();
+
+    let trunkIdx = 0;
+    let frondIdx = 0;
+
+    for (const [px, pz] of spots) {
+      const groundY = Math.abs(px) < 71 && Math.abs(pz) < 71 ? -0.05 : -0.78;
       const heightScale = 0.85 + rand() * 0.45;
       const leanAngle = rand() * Math.PI * 2;
       const leanAmount = 0.12 + rand() * 0.14;
@@ -894,54 +1372,54 @@ export class EnvironmentManager {
       let curX = 0;
       let curY = 0;
       let curZ = 0;
-      const segments = 4;
 
-      for (let s = 0; s < segments; s++) {
-        const seg = new THREE.Mesh(trunkSegGeo, trunkMat);
+      for (let s = 0; s < segmentsPerTree; s++) {
         const segLen = 2.2 * heightScale;
-        const t = (s + 0.5) / segments;
+        const t = (s + 0.5) / segmentsPerTree;
         const tilt = leanAmount * t * 1.4;
-        seg.scale.set(1 - s * 0.14, heightScale, 1 - s * 0.14);
-        seg.position.set(
-          curX + Math.cos(leanAngle) * tilt * 1.4,
-          curY + segLen * 0.5,
-          curZ + Math.sin(leanAngle) * tilt * 1.4
+        const rScale = 1 - s * 0.14;
+        dummy.position.set(
+          px + curX + Math.cos(leanAngle) * tilt * 1.4,
+          groundY + curY + segLen * 0.5,
+          pz + curZ + Math.sin(leanAngle) * tilt * 1.4
         );
-        seg.rotation.z = -Math.cos(leanAngle) * tilt;
-        seg.rotation.x = Math.sin(leanAngle) * tilt;
-        seg.castShadow = true;
-        tree.add(seg);
+        dummy.rotation.set(Math.sin(leanAngle) * tilt, 0, -Math.cos(leanAngle) * tilt);
+        dummy.scale.set(rScale, heightScale, rScale);
+        dummy.updateMatrix();
+        trunksInst.setMatrixAt(trunkIdx++, dummy.matrix);
 
         curX += Math.cos(leanAngle) * tilt * 2.1;
         curY += segLen * 0.92;
         curZ += Math.sin(leanAngle) * tilt * 2.1;
       }
 
-      // Crown of arching palm fronds
-      const crown = new THREE.Group();
-      crown.position.set(curX, curY, curZ);
-      const frondCount = 7;
-      for (let f = 0; f < frondCount; f++) {
-        const a = (f / frondCount) * Math.PI * 2 + rand() * 0.3;
-        const frondHolder = new THREE.Group();
-        frondHolder.rotation.y = a;
-        const frond = new THREE.Mesh(frondGeo, frondMat);
-        frond.position.set(0, 0.25, 1.85);
-        frond.rotation.x = Math.PI * 0.62;
-        frond.castShadow = true;
-        frondHolder.add(frond);
-        crown.add(frondHolder);
+      crownMatrix.makeTranslation(px + curX, groundY + curY, pz + curZ);
+      for (let f = 0; f < frondsPerTree; f++) {
+        const a = (f / frondsPerTree) * Math.PI * 2 + rand() * 0.3;
+        holderMatrix.makeRotationY(a);
+        dummy.position.set(0, 0.25, 1.85);
+        dummy.rotation.set(Math.PI * 0.62, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        frondLocalMatrix.copy(dummy.matrix);
+        finalMatrix.multiplyMatrices(crownMatrix, holderMatrix).multiply(frondLocalMatrix);
+        frondsInst.setMatrixAt(frondIdx++, finalMatrix);
       }
-      tree.add(crown);
-      palmGroup.add(tree);
     }
 
-    this.rootGroup.add(palmGroup);
+    trunksInst.instanceMatrix.needsUpdate = true;
+    trunksInst.castShadow = true;
+    trunksInst.receiveShadow = true;
+    frondsInst.instanceMatrix.needsUpdate = true;
+    frondsInst.castShadow = false;
+    frondsInst.receiveShadow = false;
+
+    this.rootGroup.add(trunksInst, frondsInst);
   }
 
   /**
-   * Grand illuminated "SOLAR COAST • THEMEPARK WORLD" entrance archway at (0, 0, 62)
-   * with chasing marquee bulbs, Vice-City neon accents, and twin ticket booths.
+   * Grand illuminated "GOLDEN VALLEY PARK • SANTA CLARA" entrance archway at (0, 0, 62)
+   * with instanced chasing marquee bulbs, neon accents, and twin ticket booths.
    */
   private setupEntranceArchway(): void {
     const archGroup = new THREE.Group();
@@ -1017,22 +1495,24 @@ export class EnvironmentManager {
 
       const fin = new THREE.Mesh(finGeo, goldMetalMat);
       fin.position.set(px + side * 0.96, 5.2, 0);
-      fin.castShadow = true;
+      fin.castShadow = false;
       archGroup.add(fin);
 
       const finial = new THREE.Mesh(finialGeo, goldMetalMat);
       finial.position.set(px, 10.35, 0);
-      finial.castShadow = true;
+      finial.castShadow = false;
       archGroup.add(finial);
 
-      // Vertical cyan & coral neon accent tubes on front & back of pylons
+      // Vertical cyan & coral neon accent tubes on front & back of pylons (castShadow = false)
       for (const zOff of [-1.08, 1.08]) {
         const cyanBar = new THREE.Mesh(neonBarGeo, neonCyanMat);
         cyanBar.position.set(px - side * 0.45, 5.2, zOff);
+        cyanBar.castShadow = false;
         archGroup.add(cyanBar);
 
         const coralBar = new THREE.Mesh(neonBarGeo, neonCoralMat);
         coralBar.position.set(px + side * 0.45, 5.2, zOff);
+        coralBar.castShadow = false;
         archGroup.add(coralBar);
       }
     }
@@ -1056,16 +1536,18 @@ export class EnvironmentManager {
     const archNeonTube = new THREE.Mesh(archNeonTubeGeo, neonCyanMat);
     archNeonTube.position.set(0, 8.65, 0.34);
     archNeonTube.scale.set(0.95, 0.52, 1.0);
+    archNeonTube.castShadow = false;
     archGroup.add(archNeonTube);
 
     const archNeonTubeBack = new THREE.Mesh(archNeonTubeGeo, neonCyanMat);
     archNeonTubeBack.position.set(0, 8.65, -0.34);
     archNeonTubeBack.scale.set(0.95, 0.52, 1.0);
+    archNeonTubeBack.castShadow = false;
     archGroup.add(archNeonTubeBack);
 
-    // Illuminated double-sided billboard sign: "GREAT AMERICA • SANTA CLARA"
+    // Illuminated double-sided billboard sign: "GOLDEN VALLEY PARK • SANTA CLARA"
     const signTex = this.textures.getSignTexture(
-      'GREAT AMERICA • SANTA CLARA',
+      'GOLDEN VALLEY PARK • SANTA CLARA',
       'CALIFORNIA THEMEPARK WORLD',
       '#111632',
       '#fbbf24'
@@ -1078,10 +1560,10 @@ export class EnvironmentManager {
     });
     const signBacking = new THREE.Mesh(signBackingGeo, signBackingMat);
     signBacking.position.set(0, 10.35, 0);
-    signBacking.castShadow = true;
+    signBacking.castShadow = false;
     archGroup.add(signBacking);
 
-    this.archSignMat = new THREE.MeshStandardMaterial({
+    const archSignMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: signTex,
@@ -1089,26 +1571,35 @@ export class EnvironmentManager {
       roughness: 0.25,
       metalness: 0.1,
     });
+    this.signMats.push(archSignMat);
     const signFaceGeo = new THREE.PlaneGeometry(12.2, 2.8);
 
-    const frontSign = new THREE.Mesh(signFaceGeo, this.archSignMat);
+    const frontSign = new THREE.Mesh(signFaceGeo, archSignMat);
     frontSign.position.set(0, 10.35, 0.34);
+    frontSign.castShadow = false;
     archGroup.add(frontSign);
 
-    const backSign = new THREE.Mesh(signFaceGeo, this.archSignMat);
+    const backSign = new THREE.Mesh(signFaceGeo, archSignMat);
     backSign.position.set(0, 10.35, -0.34);
     backSign.rotation.y = Math.PI;
+    backSign.castShadow = false;
     archGroup.add(backSign);
 
-    // Chasing warm marquee bulbs lining the grand arch curve
-    const bulbGeo = new THREE.SphereGeometry(0.14, 10, 8);
+    // Chasing warm marquee bulbs lining the grand arch curve (3-phase InstancedMesh: 42 -> 3 draw calls!)
+    const bulbGeo = new THREE.SphereGeometry(0.14, 8, 6);
     const bulbCount = 21;
+    const phasePositions: Array<Array<[number, number, number]>> = [[], [], []];
     for (let i = 0; i < bulbCount; i++) {
       const t = i / (bulbCount - 1);
       const theta = Math.PI * (1 - t);
       const bx = Math.cos(theta) * 6.95;
       const by = 8.65 + Math.sin(theta) * 4.02;
+      const phase = i % 3;
+      phasePositions[phase].push([bx, by, 0.36], [bx, by, -0.36]);
+    }
 
+    const dummy = new THREE.Object3D();
+    for (let phase = 0; phase < 3; phase++) {
       const bMat = new THREE.MeshStandardMaterial({
         color: '#fff5d8',
         emissive: new THREE.Color('#ffbd59'),
@@ -1118,11 +1609,17 @@ export class EnvironmentManager {
       this.archBulbMats.push(bMat);
       this.disposables.push(bMat);
 
-      for (const bz of [0.36, -0.36]) {
-        const bulb = new THREE.Mesh(bulbGeo, bMat);
-        bulb.position.set(bx, by, bz);
-        archGroup.add(bulb);
+      const list = phasePositions[phase];
+      const inst = new THREE.InstancedMesh(bulbGeo, bMat, list.length);
+      for (let k = 0; k < list.length; k++) {
+        dummy.position.set(list[k][0], list[k][1], list[k][2]);
+        dummy.updateMatrix();
+        inst.setMatrixAt(k, dummy.matrix);
       }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      archGroup.add(inst);
     }
 
     this.disposables.push(
@@ -1131,14 +1628,19 @@ export class EnvironmentManager {
       archNeonTubeGeo,
       signBackingGeo,
       signBackingMat,
-      this.archSignMat,
+      archSignMat,
       signFaceGeo,
       bulbGeo
     );
 
-    // Twin Entrance Ticket Booths flanking the archway at x = ±10.2
+    // Twin Entrance Ticket Booths flanking the archway at x = ±10.35
     const awningTex = this.textures.getCarnivalStripeTexture('#ff6b57', '#fff4e0');
-    const ticketSignTex = this.textures.getSignTexture('TICKETS', 'PARK ENTRY', '#13213c', '#00f2e6');
+    const ticketSignTex = this.textures.getSignTexture(
+      'TICKETS',
+      'PARK ENTRY',
+      '#13213c',
+      '#00f2e6'
+    );
 
     const boothBaseGeo = new THREE.BoxGeometry(2.8, 1.35, 2.6);
     const boothGlassGeo = new THREE.BoxGeometry(2.5, 1.45, 2.3);
@@ -1146,13 +1648,12 @@ export class EnvironmentManager {
     const boothSignGeo = new THREE.PlaneGeometry(2.2, 0.72);
     const boothCounterGeo = new THREE.BoxGeometry(3.05, 0.16, 2.9);
 
-    const glassMat = new THREE.MeshPhysicalMaterial({
+    const glassMat = new THREE.MeshStandardMaterial({
       color: '#a8e8ff',
-      roughness: 0.08,
-      metalness: 0.1,
-      transmission: 0.45,
+      roughness: 0.1,
+      metalness: 0.15,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.52,
     });
     const awningMat = new THREE.MeshStandardMaterial({
       map: awningTex,
@@ -1166,6 +1667,8 @@ export class EnvironmentManager {
       emissiveIntensity: 0.75,
       roughness: 0.3,
     });
+    this.signMats.push(ticketSignMat);
+
     const interiorGlowMat = new THREE.MeshStandardMaterial({
       color: '#ffe8b8',
       emissive: new THREE.Color('#ffb85c'),
@@ -1173,6 +1676,7 @@ export class EnvironmentManager {
     });
     this.lanternMats.push(interiorGlowMat);
 
+    const interiorLightGeo = new THREE.SphereGeometry(0.24, 8, 6);
     this.disposables.push(
       boothBaseGeo,
       boothGlassGeo,
@@ -1182,11 +1686,9 @@ export class EnvironmentManager {
       glassMat,
       awningMat,
       ticketSignMat,
-      interiorGlowMat
+      interiorGlowMat,
+      interiorLightGeo
     );
-
-    const interiorLightGeo = new THREE.SphereGeometry(0.24, 10, 8);
-    this.disposables.push(interiorLightGeo);
 
     for (const side of [-1, 1]) {
       const booth = new THREE.Group();
@@ -1200,15 +1702,17 @@ export class EnvironmentManager {
 
       const counter = new THREE.Mesh(boothCounterGeo, tealAccentMat);
       counter.position.y = 1.38;
-      counter.castShadow = true;
+      counter.castShadow = false;
       booth.add(counter);
 
       const glass = new THREE.Mesh(boothGlassGeo, glassMat);
       glass.position.y = 2.15;
+      glass.castShadow = false;
       booth.add(glass);
 
       const lamp = new THREE.Mesh(interiorLightGeo, interiorGlowMat);
       lamp.position.y = 2.55;
+      lamp.castShadow = false;
       booth.add(lamp);
 
       const roof = new THREE.Mesh(boothRoofGeo, awningMat);
@@ -1219,17 +1723,199 @@ export class EnvironmentManager {
 
       const signFront = new THREE.Mesh(boothSignGeo, ticketSignMat);
       signFront.position.set(0, 3.05, 1.32);
+      signFront.castShadow = false;
       booth.add(signFront);
 
       const signBack = new THREE.Mesh(boothSignGeo, ticketSignMat);
       signBack.position.set(0, 3.05, -1.32);
       signBack.rotation.y = Math.PI;
+      signBack.castShadow = false;
       booth.add(signBack);
 
       archGroup.add(booth);
     }
 
     this.rootGroup.add(archGroup);
+  }
+
+  /**
+   * Adds 4 stylish illuminated Art-Deco Themed Zone Totem Signposts at the gateways of
+   * Celebration Plaza, Thrill Zone, Family & Kids Zone, and Midway & Cafe Boardwalk.
+   * Placed on open perimeter verge cells with zero collision blocking walkways.
+   */
+  private setupZoneTotemSignposts(): void {
+    const totemGroup = new THREE.Group();
+    totemGroup.name = 'ThemedZoneTotemSignposts';
+
+    const brushed = this.textures.getBrushedMetalTexture();
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: '#ece4d7',
+      roughness: 0.66,
+      metalness: 0.06,
+    });
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: '#161e2e',
+      map: brushed,
+      roughness: 0.34,
+      metalness: 0.78,
+    });
+
+    const baseGeo = new THREE.CylinderGeometry(0.68, 0.84, 0.56, 8);
+    const columnGeo = new THREE.BoxGeometry(0.46, 3.9, 0.46);
+    const ribGeo = new THREE.BoxGeometry(0.09, 3.4, 0.54);
+    const collarGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.14, 8);
+    const orbGeo = new THREE.SphereGeometry(0.24, 10, 8);
+    const frameGeo = new THREE.BoxGeometry(3.52, 1.18, 0.22);
+    const trimGeo = new THREE.BoxGeometry(3.58, 0.06, 0.26);
+    const faceGeo = new THREE.PlaneGeometry(3.32, 0.98);
+
+    this.disposables.push(
+      stoneMat,
+      darkSteelMat,
+      baseGeo,
+      columnGeo,
+      ribGeo,
+      collarGeo,
+      orbGeo,
+      frameGeo,
+      trimGeo,
+      faceGeo
+    );
+
+    const placements: Array<{
+      zoneId: ParkZoneId;
+      x: number;
+      z: number;
+      rotY: number;
+      shortTag: string;
+    }> = [
+      // Celebration Plaza gateway at free grass cell (18, 30) flanking South Entrance Boulevard
+      {
+        zoneId: 'celebration_plaza',
+        x: 10.0,
+        z: 58.0,
+        rotY: 0,
+        shortTag: 'FOUNTAIN • CAROUSEL • SPIRE',
+      },
+      // Thrill Zone gateway at free grass cell (19, 11) right beside the Thrill Zone Portal Arch
+      {
+        zoneId: 'thrill_zone',
+        x: 14.0,
+        z: -18.0,
+        rotY: 0,
+        shortTag: 'COASTERS • SKYFALL PLUNGE',
+      },
+      // Family & Kids Zone gateway at free grass cell (12, 15) beside Family Boardwalk entrance
+      {
+        zoneId: 'family_zone',
+        x: -14.0,
+        z: -2.0,
+        rotY: Math.PI / 2,
+        shortTag: 'BAY WHEEL • SWINGS • GELATO',
+      },
+      // Midway & Cafe Boardwalk gateway at free grass cell (19, 23) beside Midway Light Arch
+      {
+        zoneId: 'midway_boardwalk',
+        x: 14.0,
+        z: 30.0,
+        rotY: -Math.PI / 2,
+        shortTag: 'CARNIVAL GAMES • PRIZES • CAFES',
+      },
+    ];
+
+    for (const spec of placements) {
+      const zone = PARK_ZONES[spec.zoneId];
+      const totem = new THREE.Group();
+      totem.name = `ZoneTotem_${spec.zoneId}`;
+      totem.position.set(spec.x, 0, spec.z);
+      totem.rotation.y = spec.rotY;
+
+      const glowMat = new THREE.MeshStandardMaterial({
+        color: zone.accentColor,
+        emissive: new THREE.Color(zone.accentColor),
+        emissiveIntensity: 1.35,
+        roughness: 0.22,
+        metalness: 0.1,
+      });
+      this.archNeonMats.push(glowMat);
+      this.disposables.push(glowMat);
+
+      const base = new THREE.Mesh(baseGeo, stoneMat);
+      base.position.y = 0.28;
+      base.castShadow = false;
+      base.receiveShadow = true;
+      totem.add(base);
+
+      const col = new THREE.Mesh(columnGeo, darkSteelMat);
+      col.position.y = 2.45;
+      col.castShadow = true;
+      col.receiveShadow = true;
+      totem.add(col);
+
+      // Glowing vertical zone-color accent ribs
+      for (const rx of [-0.24, 0.24]) {
+        const rib = new THREE.Mesh(ribGeo, glowMat);
+        rib.position.set(rx, 2.35, 0);
+        rib.castShadow = false;
+        totem.add(rib);
+      }
+
+      const collar = new THREE.Mesh(collarGeo, glowMat);
+      collar.position.y = 4.46;
+      collar.castShadow = false;
+      totem.add(collar);
+
+      const orb = new THREE.Mesh(orbGeo, glowMat);
+      orb.position.y = 4.82;
+      orb.castShadow = false;
+      totem.add(orb);
+
+      // Double-sided illuminated zone sign blade mounted at eye-catching height (y = 3.55)
+      const signTex = this.textures.getSignTexture(
+        zone.name.toUpperCase(),
+        spec.shortTag,
+        '#0f172a',
+        zone.accentColor
+      );
+      const signFaceMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: signTex,
+        emissiveIntensity: 0.8,
+        roughness: 0.25,
+        metalness: 0.08,
+      });
+      this.signMats.push(signFaceMat);
+      this.disposables.push(signFaceMat);
+
+      const frame = new THREE.Mesh(frameGeo, darkSteelMat);
+      frame.position.y = 3.55;
+      frame.castShadow = false;
+      frame.receiveShadow = true;
+      totem.add(frame);
+
+      for (const ty of [4.16, 2.94]) {
+        const trim = new THREE.Mesh(trimGeo, glowMat);
+        trim.position.y = ty;
+        trim.castShadow = false;
+        totem.add(trim);
+      }
+
+      const front = new THREE.Mesh(faceGeo, signFaceMat);
+      front.position.set(0, 3.55, 0.12);
+      front.castShadow = false;
+      totem.add(front);
+
+      const back = new THREE.Mesh(faceGeo, signFaceMat);
+      back.position.set(0, 3.55, -0.12);
+      back.rotation.y = Math.PI;
+      back.castShadow = false;
+      totem.add(back);
+
+      totemGroup.add(totem);
+    }
+
+    this.rootGroup.add(totemGroup);
   }
 
   private createSkylineWindowTextures(): {
@@ -1281,7 +1967,7 @@ export class EnvironmentManager {
             } else if (paletteRoll < 0.86) {
               e.fillStyle = '#8ceeff'; // coastal turquoise penthouse
             } else {
-              e.fillStyle = '#ff8bb0'; // Vice-City coral-pink neon window
+              e.fillStyle = '#ff8bb0'; // coral-pink neon window
             }
             e.fillRect(x, y, ww, wh);
           }
@@ -1306,13 +1992,13 @@ export class EnvironmentManager {
   }
 
   /**
-   * Distant stylized Vice-City coastal skyline towers across the bay with warm lit windows
-   * and rooftop neon crowns/beacons.
+   * Distant stylized coastal skyline towers across the bay batched into 7 InstancedMeshes
+   * (~103 draw calls -> 7 draw calls, zero shadow casting!).
    */
   private setupDistantSkyline(): void {
     const rand = deterministicRand(30501);
     const skylineGroup = new THREE.Group();
-    skylineGroup.name = 'ViceCitySkyline';
+    skylineGroup.name = 'CoastalBaySkyline';
 
     const { map, emissiveMap } = this.createSkylineWindowTextures();
     this.skylineWindowMat = new THREE.MeshStandardMaterial({
@@ -1335,6 +2021,12 @@ export class EnvironmentManager {
       roughness: 0.4,
       metalness: 0.75,
     });
+    this.skylineBeaconMat = new THREE.MeshStandardMaterial({
+      color: '#ff4252',
+      emissive: new THREE.Color('#ff1f3a'),
+      emissiveIntensity: 2.0,
+    });
+
     const crownColors = ['#ff6b9d', '#00f2e6', '#ffaa52'];
     const crownMats = crownColors.map((hex) => {
       const mat = new THREE.MeshStandardMaterial({
@@ -1351,86 +2043,116 @@ export class EnvironmentManager {
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
     const spireGeo = new THREE.CylinderGeometry(0.16, 0.35, 1, 6);
     const beaconGeo = new THREE.SphereGeometry(0.65, 8, 6);
+    const stripGeo = new THREE.CylinderGeometry(0.5, 0.62, 3.2, 24);
 
-    this.disposables.push(this.skylineWindowMat, islandMat, spireMat, unitBox, spireGeo, beaconGeo);
+    this.disposables.push(
+      this.skylineWindowMat,
+      islandMat,
+      spireMat,
+      this.skylineBeaconMat,
+      unitBox,
+      spireGeo,
+      beaconGeo,
+      stripGeo
+    );
 
-    // Two scenic coastal barrier land strips across the bay (North-West & North-East)
+    const dummy = new THREE.Object3D();
+
+    // 1. Coastal barrier land strips batched into 1 InstancedMesh
     const landConfigs = [
       { x: -135, z: -215, sx: 175, sz: 42, rot: 0.24 },
       { x: 140, z: -210, sx: 185, sz: 44, rot: -0.26 },
       { x: 0, z: -248, sx: 140, sz: 34, rot: 0.02 },
     ];
-    for (const land of landConfigs) {
-      const stripGeo = new THREE.CylinderGeometry(0.5, 0.62, 3.2, 24);
-      const strip = new THREE.Mesh(stripGeo, islandMat);
-      strip.position.set(land.x, -1.6, land.z);
-      strip.scale.set(land.sx, 1, land.sz);
-      strip.rotation.y = land.rot;
-      skylineGroup.add(strip);
-      this.disposables.push(stripGeo);
+    const islandsInst = new THREE.InstancedMesh(stripGeo, islandMat, landConfigs.length);
+    for (let i = 0; i < landConfigs.length; i++) {
+      const land = landConfigs[i];
+      dummy.position.set(land.x, -1.6, land.z);
+      dummy.rotation.set(0, land.rot, 0);
+      dummy.scale.set(land.sx, 1, land.sz);
+      dummy.updateMatrix();
+      islandsInst.setMatrixAt(i, dummy.matrix);
     }
+    islandsInst.instanceMatrix.needsUpdate = true;
+    islandsInst.castShadow = false;
+    islandsInst.receiveShadow = false;
+    skylineGroup.add(islandsInst);
 
-    // 36 stylized coastal skyline towers arranged in an iconic crescent arc along the horizon
+    // Collect transforms for all 36 skyline towers, penthouses, neon crowns, spires & beacons
+    const bodyMatrices: THREE.Matrix4[] = [];
+    const crownMatrices: THREE.Matrix4[][] = [[], [], []];
+    const spireMatrices: THREE.Matrix4[] = [];
+    const beaconMatrices: THREE.Matrix4[] = [];
+
     const towerCount = 36;
     for (let i = 0; i < towerCount; i++) {
       const t = i / (towerCount - 1);
-      // Arc from West-North-West around North to East-North-East
       const angle = -Math.PI * 0.92 + t * Math.PI * 0.84;
       const dist = 205 + rand() * 52;
       const tx = Math.cos(angle) * dist;
       const tz = Math.sin(angle) * dist - 14;
 
-      // Taller hero clusters on the NW and NE flanks, framing the center bay vista
       const centerDip = 1.0 - 0.32 * Math.exp(-Math.pow((t - 0.5) * 4.5, 2));
       const width = 9 + rand() * 11;
       const depth = 9 + rand() * 11;
       const height = (24 + rand() * 58) * centerDip;
+      const rotY = (rand() - 0.5) * 0.4;
 
-      const tower = new THREE.Mesh(unitBox, this.skylineWindowMat);
-      tower.position.set(tx, height * 0.5 - 1.3, tz);
-      tower.scale.set(width, height, depth);
-      tower.rotation.y = (rand() - 0.5) * 0.4;
-      skylineGroup.add(tower);
+      dummy.position.set(tx, height * 0.5 - 1.3, tz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(width, height, depth);
+      dummy.updateMatrix();
+      bodyMatrices.push(dummy.matrix.clone());
 
-      // Stepped Art-Deco penthouse crown on taller towers
       if (height > 44) {
         const pentH = 5 + rand() * 9;
-        const pent = new THREE.Mesh(unitBox, this.skylineWindowMat);
-        pent.position.set(tx, height + pentH * 0.5 - 1.3, tz);
-        pent.scale.set(width * 0.64, pentH, depth * 0.64);
-        pent.rotation.y = tower.rotation.y;
-        skylineGroup.add(pent);
+        dummy.position.set(tx, height + pentH * 0.5 - 1.3, tz);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(width * 0.64, pentH, depth * 0.64);
+        dummy.updateMatrix();
+        bodyMatrices.push(dummy.matrix.clone());
 
-        // Glowing neon rooftop trim ring
-        const crownMat = crownMats[i % crownMats.length];
-        const trim = new THREE.Mesh(unitBox, crownMat);
-        trim.position.set(tx, height + pentH - 1.15, tz);
-        trim.scale.set(width * 0.68, 0.75, depth * 0.68);
-        trim.rotation.y = tower.rotation.y;
-        skylineGroup.add(trim);
+        dummy.position.set(tx, height + pentH - 1.15, tz);
+        dummy.scale.set(width * 0.68, 0.75, depth * 0.68);
+        dummy.updateMatrix();
+        crownMatrices[i % crownMats.length].push(dummy.matrix.clone());
 
-        // Spire + blinking red aviation beacon
         if (rand() > 0.42) {
           const spireH = 8 + rand() * 11;
-          const spire = new THREE.Mesh(spireGeo, spireMat);
-          spire.position.set(tx, height + pentH + spireH * 0.5 - 1.2, tz);
-          spire.scale.set(1, spireH, 1);
-          skylineGroup.add(spire);
+          dummy.position.set(tx, height + pentH + spireH * 0.5 - 1.2, tz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, spireH, 1);
+          dummy.updateMatrix();
+          spireMatrices.push(dummy.matrix.clone());
 
-          const beaconMat = new THREE.MeshStandardMaterial({
-            color: '#ff4252',
-            emissive: new THREE.Color('#ff1f3a'),
-            emissiveIntensity: 2.0,
-          });
-          this.skylineBeaconMats.push(beaconMat);
-          this.disposables.push(beaconMat);
-
-          const beacon = new THREE.Mesh(beaconGeo, beaconMat);
-          beacon.position.set(tx, height + pentH + spireH - 1.0, tz);
-          skylineGroup.add(beacon);
+          dummy.position.set(tx, height + pentH + spireH - 1.0, tz);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          beaconMatrices.push(dummy.matrix.clone());
         }
       }
     }
+
+    const addInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      matrices: THREE.Matrix4[]
+    ) => {
+      if (matrices.length === 0) return;
+      const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+      for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      skylineGroup.add(inst);
+    };
+
+    addInst(unitBox, this.skylineWindowMat, bodyMatrices);
+    for (let c = 0; c < crownMats.length; c++) {
+      addInst(unitBox, crownMats[c], crownMatrices[c]);
+    }
+    addInst(spireGeo, spireMat, spireMatrices);
+    addInst(beaconGeo, this.skylineBeaconMat, beaconMatrices);
 
     this.rootGroup.add(skylineGroup);
   }
@@ -1442,7 +2164,14 @@ export class EnvironmentManager {
     canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      const grad = ctx.createRadialGradient(
+        size / 2,
+        size / 2,
+        0,
+        size / 2,
+        size / 2,
+        size / 2
+      );
       grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
       grad.addColorStop(0.35, 'rgba(255, 240, 195, 0.75)');
       grad.addColorStop(0.7, 'rgba(255, 210, 130, 0.18)');
@@ -1459,7 +2188,7 @@ export class EnvironmentManager {
 
   private setupAmbientParticles(): void {
     const rand = deterministicRand(60606);
-    const count = 240;
+    const count = 200;
     this.particlePositions = new Float32Array(count * 3);
     this.particles = [];
 
@@ -1516,9 +2245,9 @@ export class EnvironmentManager {
   }
 
   private setupPostProcessing(): void {
+    const cfg = this.getQualityConfig(this.quality);
     const pixelRatio = this.renderer.getPixelRatio();
-    const initSamples = this.isSoftwareRenderer ? 0 : this.quality === 'ultra' ? 4 : 2;
-    this.renderTarget = this.createComposerTarget(initSamples);
+    this.renderTarget = this.createComposerTarget(cfg.samples);
 
     this.composer = new EffectComposer(this.renderer, this.renderTarget);
     this.composer.setPixelRatio(pixelRatio);
@@ -1527,12 +2256,14 @@ export class EnvironmentManager {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
+    const { w: bloomW, h: bloomH } = this.getHalfResBloomSize();
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.viewportWidth, this.viewportHeight),
+      new THREE.Vector2(bloomW, bloomH),
       PRESETS.golden.bloomStrength,
       0.45,
       PRESETS.golden.bloomThreshold
     );
+    this.bloomPass.setSize(bloomW, bloomH);
     this.composer.addPass(this.bloomPass);
 
     this.outputPass = new OutputPass();
@@ -1586,6 +2317,13 @@ export class EnvironmentManager {
 
   public setTimeOfDay(tod: TimeOfDay): void {
     this.currentTimeOfDay = tod;
+    if (tod === 'day') {
+      this.hour24 = 12.5;
+    } else if (tod === 'golden') {
+      this.hour24 = 17.8;
+    } else {
+      this.hour24 = 21.5;
+    }
   }
 
   public getTimeOfDay(): TimeOfDay {
@@ -1596,23 +2334,55 @@ export class EnvironmentManager {
     return this.nightFactor;
   }
 
+  public setAutoTimeCycle(enabled: boolean): void {
+    this.autoTimeCycle = enabled;
+  }
+
+  public isAutoTimeCycle(): boolean {
+    return this.autoTimeCycle;
+  }
+
+  public getTimeClock(): TimeClockState {
+    const normalized = ((this.hour24 % 24) + 24) % 24;
+    return {
+      hour24: normalized,
+      formattedTime: formatHour24(normalized),
+      periodLabel: getPeriodLabel(normalized),
+      autoCycle: this.autoTimeCycle,
+      targetGuestRatio: computeTargetGuestRatio(normalized),
+    };
+  }
+
+  public getQuality(): GraphicsQuality {
+    return this.quality;
+  }
+
   public setQuality(q: GraphicsQuality): void {
     if (this.quality === q) return;
     this.quality = q;
+    this.lowFpsDuration = 0;
+    this.fpsGuardCooldown = 3.0;
 
-    const maxDpr = this.isSoftwareRenderer ? 1 : q === 'ultra' ? 2 : 1.5;
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const cfg = this.getQualityConfig(q);
+    const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr);
     this.renderer.setPixelRatio(dpr);
 
-    const shadowRes = this.isSoftwareRenderer
-      ? q === 'ultra'
-        ? 1024
-        : 512
-      : q === 'ultra'
-        ? 2048
-        : 1024;
-    if (this.sunLight.shadow.mapSize.x !== shadowRes) {
-      this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
+    // Update shadow map filter type safely (recompile scene materials only if filter changed)
+    if (this.renderer.shadowMap.type !== cfg.shadowType) {
+      this.renderer.shadowMap.type = cfg.shadowType;
+      this.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (Array.isArray(obj.material)) {
+            for (const m of obj.material) m.needsUpdate = true;
+          } else if (obj.material) {
+            obj.material.needsUpdate = true;
+          }
+        }
+      });
+    }
+
+    if (this.sunLight.shadow.mapSize.x !== cfg.shadowRes) {
+      this.sunLight.shadow.mapSize.set(cfg.shadowRes, cfg.shadowRes);
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
         this.sunLight.shadow.map = null;
@@ -1620,18 +2390,18 @@ export class EnvironmentManager {
       this.sunLight.shadow.needsUpdate = true;
     }
 
-    // Recreate composer targets cleanly with updated MSAA sample count
+    // Recreate composer targets cleanly with updated MSAA sample count & half-res bloom
     const oldTarget1 = this.composer.renderTarget1;
     const oldTarget2 = this.composer.renderTarget2;
-    const msaaSamples = this.isSoftwareRenderer ? 0 : q === 'ultra' ? 4 : 2;
-    this.renderTarget = this.createComposerTarget(msaaSamples);
+    this.renderTarget = this.createComposerTarget(cfg.samples);
     this.composer.reset(this.renderTarget);
     oldTarget1.dispose();
     oldTarget2.dispose();
 
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(this.viewportWidth, this.viewportHeight);
-    this.bloomPass.resolution.set(this.viewportWidth, this.viewportHeight);
+    const { w: bloomW, h: bloomH } = this.getHalfResBloomSize();
+    this.bloomPass.setSize(bloomW, bloomH);
   }
 
   public resize(width: number, height: number): void {
@@ -1643,17 +2413,62 @@ export class EnvironmentManager {
 
     this.renderer.setSize(this.viewportWidth, this.viewportHeight);
     this.composer.setSize(this.viewportWidth, this.viewportHeight);
-    this.bloomPass.resolution.set(this.viewportWidth, this.viewportHeight);
+    // Keep UnrealBloomPass at half-resolution after EffectComposer.setSize() resets passes
+    const { w: bloomW, h: bloomH } = this.getHalfResBloomSize();
+    this.bloomPass.setSize(bloomW, bloomH);
+  }
+
+  private updateAdaptiveFpsGuard(rawDt: number, safeDt: number, elapsed: number): void {
+    if (this.quality === 'perf') return;
+    if (elapsed < 2.2) return;
+
+    if (this.fpsGuardCooldown > 0) {
+      this.fpsGuardCooldown = Math.max(0, this.fpsGuardCooldown - safeDt);
+      return;
+    }
+
+    // Ignore tab-switch spikes (> 250ms) and zero-delta frames
+    if (rawDt <= 0.001 || rawDt > 0.25) return;
+
+    const frameMs = rawDt * 1000;
+    this.rollingFrameMs = THREE.MathUtils.lerp(this.rollingFrameMs, frameMs, 0.08);
+    const rollingFps = 1000 / Math.max(1, this.rollingFrameMs);
+
+    if (rollingFps < 34) {
+      this.lowFpsDuration += safeDt;
+      if (this.lowFpsDuration > 2.5) {
+        const nextQuality: GraphicsQuality = this.quality === 'ultra' ? 'high' : 'perf';
+        this.setQuality(nextQuality);
+        this.rollingFrameMs = 16.67;
+        this.onQualityAutoChanged?.(nextQuality);
+      }
+    } else {
+      this.lowFpsDuration = Math.max(0, this.lowFpsDuration - safeDt * 1.5);
+    }
   }
 
   public update(dt: number, elapsed: number): void {
-    const safeDt = Math.min(dt, 0.1);
-    const lerpAlpha = 1 - Math.exp(-safeDt * 3.0);
-    const target = PRESETS[this.currentTimeOfDay];
+    const safeDt = Math.min(Math.max(dt, 0), 0.1);
+
+    // 1. Real-time Adaptive FPS Guard (auto-steps down if FPS stays < 34 for > 2.5s)
+    this.updateAdaptiveFpsGuard(dt, safeDt, elapsed);
+
+    // 2. Continuous live 24-hour clock progression
+    if (this.autoTimeCycle) {
+      this.hour24 = (this.hour24 + safeDt * HOURS_PER_SECOND) % 24;
+    }
+    this.currentTimeOfDay = hourToTimeOfDay(this.hour24);
+    const target = evalClockPreset(this.hour24, this.evalTarget);
+
+    const lerpAlpha = 1 - Math.exp(-safeDt * 3.2);
 
     // Smoothly transition sky, lighting, fog, clouds, ocean & bloom
     this.nightFactor = THREE.MathUtils.lerp(this.nightFactor, target.nightFactor, lerpAlpha);
-    this.currentExposure = THREE.MathUtils.lerp(this.currentExposure, target.exposure, lerpAlpha);
+    this.currentExposure = THREE.MathUtils.lerp(
+      this.currentExposure,
+      target.exposure,
+      lerpAlpha
+    );
     this.currentEnvIntensity = THREE.MathUtils.lerp(
       this.currentEnvIntensity,
       target.envIntensity,
@@ -1721,12 +2536,14 @@ export class EnvironmentManager {
     this.fog.color.lerp(target.fogColor, lerpAlpha);
     this.fog.density = THREE.MathUtils.lerp(this.fog.density, target.fogDensity, lerpAlpha);
 
-    // Bloom pass tuning (slightly gentler in 'high' quality mode)
-    const qualityBloomScale = this.quality === 'ultra' ? 1.0 : 0.85;
-    this.bloomPass.strength = this.currentBloomStrength * qualityBloomScale;
-    this.bloomPass.threshold = this.currentBloomThreshold;
+    // Bloom pass tuning (skipped entirely during render() when in 'perf')
+    if (this.quality !== 'perf') {
+      const qualityBloomScale = this.quality === 'ultra' ? 1.0 : 0.85;
+      this.bloomPass.strength = this.currentBloomStrength * qualityBloomScale;
+      this.bloomPass.threshold = this.currentBloomThreshold;
+    }
 
-    // Clouds drift & tint
+    // Instanced clouds drift & tint (1 draw call)
     this.cloudMaterial.color.lerp(target.cloudColor, lerpAlpha);
     this.cloudMaterial.emissive.lerp(target.cloudEmissive, lerpAlpha);
     this.cloudMaterial.emissiveIntensity = THREE.MathUtils.lerp(
@@ -1734,13 +2551,12 @@ export class EnvironmentManager {
       0.34,
       1 - Math.abs(this.nightFactor - 0.38) * 1.5
     );
-    for (const cloud of this.cloudClusters) {
-      cloud.group.position.x += cloud.speed * safeDt;
-      cloud.group.position.y = cloud.baseY + Math.sin(elapsed * 0.25 + cloud.phase) * 0.9;
-      if (cloud.group.position.x > 310) {
-        cloud.group.position.x = -310;
-      }
+    for (let i = 0; i < this.cloudClusters.length; i++) {
+      const cloud = this.cloudClusters[i];
+      cloud.x += cloud.speed * safeDt;
+      if (cloud.x > 310) cloud.x = -310;
     }
+    this.syncCloudInstances(elapsed);
 
     // Animated shimmering ocean water & gentle surf pulse
     this.waterMaterial.color.lerp(target.waterColor, lerpAlpha);
@@ -1754,29 +2570,33 @@ export class EnvironmentManager {
     this.foamMaterial.opacity =
       (0.28 + 0.1 * Math.sin(elapsed * 1.15)) * (1 - this.nightFactor * 0.5);
 
-    // Dynamic skyline windows, aviation beacons, perimeter lanterns & grand arch marquee
+    // Dynamic skyline windows, aviation beacons, perimeter lanterns, zone totems & grand arch marquee
     this.skylineWindowMat.emissiveIntensity = 0.12 + this.nightFactor * 1.55;
 
-    for (let i = 0; i < this.skylineBeaconMats.length; i++) {
-      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6 + i * 1.3);
-      this.skylineBeaconMats[i].emissiveIntensity = (0.3 + pulse * 2.4) * (0.35 + this.nightFactor * 0.9);
-    }
+    const beaconPulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+    this.skylineBeaconMat.emissiveIntensity =
+      (0.3 + beaconPulse * 2.4) * (0.35 + this.nightFactor * 0.9);
 
     const lanternGlow = 0.25 + this.nightFactor * 1.65;
-    for (const mat of this.lanternMats) {
-      mat.emissiveIntensity = lanternGlow;
+    for (let i = 0; i < this.lanternMats.length; i++) {
+      this.lanternMats[i].emissiveIntensity = lanternGlow;
     }
 
     const neonGlow = 0.55 + this.nightFactor * 1.6;
-    for (const mat of this.archNeonMats) {
-      mat.emissiveIntensity = neonGlow;
+    for (let i = 0; i < this.archNeonMats.length; i++) {
+      this.archNeonMats[i].emissiveIntensity = neonGlow;
     }
-    this.archSignMat.emissiveIntensity = 0.52 + this.nightFactor * 0.82;
 
-    // Chasing warm marquee bulbs on the grand entrance archway
+    const signGlow = 0.52 + this.nightFactor * 0.82;
+    for (let i = 0; i < this.signMats.length; i++) {
+      this.signMats[i].emissiveIntensity = signGlow;
+    }
+
+    // 3-phase chasing warm marquee bulbs on the grand entrance archway
     for (let i = 0; i < this.archBulbMats.length; i++) {
-      const wave = 0.5 + 0.5 * Math.sin(elapsed * 5.2 - i * 0.55);
-      this.archBulbMats[i].emissiveIntensity = (0.45 + wave * 1.35) * (0.55 + this.nightFactor * 0.95);
+      const wave = 0.5 + 0.5 * Math.sin(elapsed * 5.2 - i * ((Math.PI * 2) / 3));
+      this.archBulbMats[i].emissiveIntensity =
+        (0.45 + wave * 1.35) * (0.55 + this.nightFactor * 0.95);
     }
 
     // Floating golden sun-motes / twinkling coastal fireflies
@@ -1810,7 +2630,8 @@ export class EnvironmentManager {
   }
 
   public render(): void {
-    if (this.isSoftwareRenderer) {
+    if (this.isSoftwareRenderer || this.quality === 'perf') {
+      // Direct rendering skips bloom FBO completely for 60 FPS on any laptop / integrated GPU
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();

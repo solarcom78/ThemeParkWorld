@@ -145,6 +145,37 @@ interface SharedGeos {
   plushHead: THREE.BufferGeometry;
   plushEar: THREE.BufferGeometry;
   plushLimb: THREE.BufferGeometry;
+  partyHatCone: THREE.BufferGeometry;
+  partyHatBrim: THREE.BufferGeometry;
+  partyHatStripeLow: THREE.BufferGeometry;
+  partyHatStripeHigh: THREE.BufferGeometry;
+  partyHatPom: THREE.BufferGeometry;
+  cameraStrapSeg: THREE.BufferGeometry;
+  cameraBody: THREE.BufferGeometry;
+  cameraTopPlate: THREE.BufferGeometry;
+  cameraLens: THREE.BufferGeometry;
+  cameraLensGlass: THREE.BufferGeometry;
+  cameraFlash: THREE.BufferGeometry;
+  plushDinoHead: THREE.BufferGeometry;
+  plushDinoTail: THREE.BufferGeometry;
+  plushDinoSpike: THREE.BufferGeometry;
+  plushDinoEye: THREE.BufferGeometry;
+  cottonHaloRing: THREE.BufferGeometry;
+  cottonHaloPuff: THREE.BufferGeometry;
+  headphonesBand: THREE.BufferGeometry;
+  headphonesCup: THREE.BufferGeometry;
+  headphonesCushion: THREE.BufferGeometry;
+  headphonesLedRing: THREE.BufferGeometry;
+  capeUpper: THREE.BufferGeometry;
+  capeLower: THREE.BufferGeometry;
+  capeTrimBottom: THREE.BufferGeometry;
+  capeTrimSide: THREE.BufferGeometry;
+  capeClasp: THREE.BufferGeometry;
+  capeEmblem: THREE.BufferGeometry;
+  expressRibbon: THREE.BufferGeometry;
+  expressDisc: THREE.BufferGeometry;
+  expressStarCore: THREE.BufferGeometry;
+  expressStarRay: THREE.BufferGeometry;
 
   // Held food items
   burgerBunBottom: THREE.BufferGeometry;
@@ -243,6 +274,37 @@ function getGeos(): SharedGeos {
     plushHead: new THREE.SphereGeometry(0.078, 10, 8),
     plushEar: new THREE.SphereGeometry(0.028, 6, 6),
     plushLimb: new THREE.SphereGeometry(0.035, 6, 6),
+    partyHatCone: new THREE.ConeGeometry(0.088, 0.23, 12),
+    partyHatBrim: new THREE.TorusGeometry(0.086, 0.014, 6, 14),
+    partyHatStripeLow: new THREE.TorusGeometry(0.064, 0.01, 6, 12),
+    partyHatStripeHigh: new THREE.TorusGeometry(0.038, 0.009, 6, 12),
+    partyHatPom: new THREE.SphereGeometry(0.032, 8, 6),
+    cameraStrapSeg: new THREE.BoxGeometry(0.018, 0.22, 0.01),
+    cameraBody: new THREE.BoxGeometry(0.135, 0.082, 0.052),
+    cameraTopPlate: new THREE.BoxGeometry(0.138, 0.024, 0.055),
+    cameraLens: new THREE.CylinderGeometry(0.028, 0.032, 0.036, 12),
+    cameraLensGlass: new THREE.CylinderGeometry(0.02, 0.02, 0.01, 10),
+    cameraFlash: new THREE.BoxGeometry(0.028, 0.018, 0.012),
+    plushDinoHead: new THREE.BoxGeometry(0.088, 0.072, 0.115),
+    plushDinoTail: new THREE.ConeGeometry(0.042, 0.13, 6),
+    plushDinoSpike: new THREE.ConeGeometry(0.016, 0.038, 4),
+    plushDinoEye: new THREE.SphereGeometry(0.012, 6, 6),
+    cottonHaloRing: new THREE.TorusGeometry(0.145, 0.018, 8, 22),
+    cottonHaloPuff: new THREE.SphereGeometry(0.024, 8, 6),
+    headphonesBand: new THREE.TorusGeometry(0.162, 0.018, 8, 18, Math.PI),
+    headphonesCup: new THREE.CylinderGeometry(0.056, 0.056, 0.038, 12),
+    headphonesCushion: new THREE.TorusGeometry(0.052, 0.014, 6, 14),
+    headphonesLedRing: new THREE.TorusGeometry(0.044, 0.008, 6, 14),
+    capeUpper: new THREE.BoxGeometry(0.36, 0.44, 0.022),
+    capeLower: new THREE.BoxGeometry(0.46, 0.34, 0.022),
+    capeTrimBottom: new THREE.BoxGeometry(0.47, 0.042, 0.028),
+    capeTrimSide: new THREE.BoxGeometry(0.026, 0.76, 0.026),
+    capeClasp: new THREE.SphereGeometry(0.03, 8, 6),
+    capeEmblem: new THREE.OctahedronGeometry(0.05, 0),
+    expressRibbon: new THREE.BoxGeometry(0.036, 0.05, 0.008),
+    expressDisc: new THREE.CylinderGeometry(0.038, 0.038, 0.012, 12),
+    expressStarCore: new THREE.OctahedronGeometry(0.02, 0),
+    expressStarRay: new THREE.ConeGeometry(0.009, 0.026, 4),
 
     burgerBunBottom: new THREE.CylinderGeometry(0.075, 0.072, 0.028, 10),
     burgerPatty: new THREE.CylinderGeometry(0.078, 0.078, 0.024, 10),
@@ -425,14 +487,26 @@ export class CharacterRig {
   private readonly prizeCrownGroup: THREE.Group;
   private readonly prizeStarBalloonGroup: THREE.Group;
   private readonly prizePlushGroup: THREE.Group;
+  private readonly prizePartyHatGroup: THREE.Group;
+  private readonly prizeCameraStrapGroup: THREE.Group;
+  private readonly prizePlushDinoGroup: THREE.Group;
+  private readonly prizeCottonCrownGroup: THREE.Group;
+  private readonly prizeHeadphonesGroup: THREE.Group;
+  private readonly prizeVipCapeGroup: THREE.Group;
+  private readonly prizeExpressCharmGroup: THREE.Group;
   private readonly leftSpeedTrim: THREE.Mesh;
   private readonly rightSpeedTrim: THREE.Mesh;
   private readonly mascotTail: THREE.Mesh | null = null;
+
+  // Core body shadow casters (torso/pelvis, head, limbs) for dynamic distance LOD
+  private readonly shadowCasters: THREE.Mesh[] = [];
+  private shadowsEnabled = true;
 
   private heldBalloonRoot: THREE.Group | null = null;
   private currentHeldItem: HeldItemType = 'none';
   private walkPhase = Math.random() * Math.PI * 2;
   private readonly basePelvisY = 0.87;
+  private readonly cottonHaloBaseY: number;
 
   constructor(appearanceInput: CharacterAppearance) {
     this.appearance = resolveAppearance(appearanceInput);
@@ -457,6 +531,20 @@ export class CharacterRig {
     const whiteMat = getMaterial(0xffffff, 0.35, 0.05);
     const darkMat = getMaterial(0x111827, 0.25, 0.15);
 
+    // Helper for core body meshes that participate in shadow casting
+    const addCoreMesh = (
+      parent: THREE.Object3D,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      x = 0,
+      y = 0,
+      z = 0
+    ): THREE.Mesh => {
+      const m = addMesh(parent, geo, mat, x, y, z, true);
+      this.shadowCasters.push(m);
+      return m;
+    };
+
     // ------------------------------------------------------------------------
     // Pelvis
     // ------------------------------------------------------------------------
@@ -464,7 +552,7 @@ export class CharacterRig {
     this.pelvisGroup.position.set(0, this.basePelvisY, 0);
     this.group.add(this.pelvisGroup);
 
-    addMesh(this.pelvisGroup, g.pelvis, bottomMat, 0, 0, 0, true);
+    addCoreMesh(this.pelvisGroup, g.pelvis, bottomMat, 0, 0, 0);
     if (!isMascot) {
       addMesh(this.pelvisGroup, g.belt, beltMat, 0, 0.065, 0, false);
       addMesh(this.pelvisGroup, g.beltBuckle, buckleMat, 0, 0.065, 0.155, false);
@@ -478,7 +566,7 @@ export class CharacterRig {
     this.pelvisGroup.add(this.torsoGroup);
 
     if (isMascot) {
-      const bellyMesh = addMesh(this.torsoGroup, g.torsoMascot, topMat, 0, 0.23, 0, true);
+      const bellyMesh = addCoreMesh(this.torsoGroup, g.torsoMascot, topMat, 0, 0.23, 0);
       bellyMesh.scale.set(1.06, 1.15, 0.96);
       const patch = addMesh(this.torsoGroup, g.mascotBelly, accentMat, 0, 0.22, 0.11, false);
       patch.scale.set(0.9, 1.05, 0.65);
@@ -492,7 +580,7 @@ export class CharacterRig {
         bowR.rotation.z = -Math.PI * 0.5;
       } else {
         // Astro Dino tail & dorsal spikes
-        const tail = addMesh(this.torsoGroup, g.dinoTail, topMat, 0, 0.06, -0.28, true);
+        const tail = addMesh(this.torsoGroup, g.dinoTail, topMat, 0, 0.06, -0.28, false);
         tail.rotation.x = -Math.PI * 0.65;
         this.mascotTail = tail;
 
@@ -503,7 +591,7 @@ export class CharacterRig {
         }
       }
     } else {
-      addMesh(this.torsoGroup, g.torso, topMat, 0, 0.22, 0, true);
+      addCoreMesh(this.torsoGroup, g.torso, topMat, 0, 0.22, 0);
       addMesh(this.torsoGroup, g.collar, accentMat, 0, 0.445, 0, false);
 
       if (this.role === 'player') {
@@ -533,6 +621,22 @@ export class CharacterRig {
       }
     }
 
+    // Torso-mounted Wearable Prizes
+    this.prizeCameraStrapGroup = this.buildCameraStrapGroup(g);
+    this.prizeCameraStrapGroup.position.set(0, 0.20, isMascot ? 0.245 : 0.165);
+    this.prizeCameraStrapGroup.visible = false;
+    this.torsoGroup.add(this.prizeCameraStrapGroup);
+
+    this.prizeVipCapeGroup = this.buildVipCapeGroup(g);
+    this.prizeVipCapeGroup.position.set(0, 0.42, isMascot ? -0.22 : -0.165);
+    this.prizeVipCapeGroup.visible = false;
+    this.torsoGroup.add(this.prizeVipCapeGroup);
+
+    this.prizeExpressCharmGroup = this.buildExpressCharmGroup(g);
+    this.prizeExpressCharmGroup.position.set(0.085, 0.33, isMascot ? 0.255 : 0.172);
+    this.prizeExpressCharmGroup.visible = false;
+    this.torsoGroup.add(this.prizeExpressCharmGroup);
+
     // ------------------------------------------------------------------------
     // Head & Hair / Hat / Mascot Mask
     // ------------------------------------------------------------------------
@@ -544,7 +648,7 @@ export class CharacterRig {
       this.buildMascotHead(g, app.mascotVariant, topMat, accentMat, whiteMat, darkMat);
     } else {
       addMesh(this.headGroup, g.neck, skinMat, 0, -0.04, 0, false);
-      const headMesh = addMesh(this.headGroup, g.head, skinMat, 0, 0.12, 0, true);
+      const headMesh = addCoreMesh(this.headGroup, g.head, skinMat, 0, 0.12, 0);
       headMesh.scale.set(0.94, 1.05, 0.96);
 
       // Expressive Eyes & Face (+Z)
@@ -579,6 +683,26 @@ export class CharacterRig {
     this.prizeCrownGroup.visible = false;
     this.headGroup.add(this.prizeCrownGroup);
 
+    this.prizePartyHatGroup = this.buildPartyHatGroup(g);
+    this.prizePartyHatGroup.position.set(0, isMascot ? 0.40 : 0.27, 0);
+    this.prizePartyHatGroup.rotation.z = -0.1;
+    this.prizePartyHatGroup.visible = false;
+    this.headGroup.add(this.prizePartyHatGroup);
+
+    this.cottonHaloBaseY = isMascot ? 0.50 : 0.37;
+    this.prizeCottonCrownGroup = this.buildCottonCrownGroup(g);
+    this.prizeCottonCrownGroup.position.set(0, this.cottonHaloBaseY, 0);
+    this.prizeCottonCrownGroup.visible = false;
+    this.headGroup.add(this.prizeCottonCrownGroup);
+
+    this.prizeHeadphonesGroup = this.buildRetroHeadphonesGroup(g);
+    this.prizeHeadphonesGroup.position.set(0, isMascot ? 0.19 : 0.135, 0);
+    if (isMascot) {
+      this.prizeHeadphonesGroup.scale.setScalar(1.75);
+    }
+    this.prizeHeadphonesGroup.visible = false;
+    this.headGroup.add(this.prizeHeadphonesGroup);
+
     // ------------------------------------------------------------------------
     // Arms (Character Left = +X, Character Right = -X when facing +Z)
     // ------------------------------------------------------------------------
@@ -592,12 +716,12 @@ export class CharacterRig {
     this.leftArmPivot = new THREE.Group();
     this.leftArmPivot.position.set(shoulderX, shoulderY, 0);
     this.torsoGroup.add(this.leftArmPivot);
-    addMesh(this.leftArmPivot, g.upperArm, sleeveMat, 0, -0.12, 0, true);
+    addCoreMesh(this.leftArmPivot, g.upperArm, sleeveMat, 0, -0.12, 0);
 
     this.leftForearmPivot = new THREE.Group();
     this.leftForearmPivot.position.set(0, -0.24, 0);
     this.leftArmPivot.add(this.leftForearmPivot);
-    addMesh(this.leftForearmPivot, g.forearm, forearmMat, 0, -0.11, 0, true);
+    addCoreMesh(this.leftForearmPivot, g.forearm, forearmMat, 0, -0.11, 0);
     addMesh(this.leftForearmPivot, g.hand, handMat, 0, -0.23, 0, false);
 
     this.leftHandSocket = new THREE.Group();
@@ -616,16 +740,23 @@ export class CharacterRig {
     this.prizePlushGroup.visible = false;
     this.pelvisGroup.add(this.prizePlushGroup);
 
+    // Plush Dino Prize (cute teal mini plush dino clipped at left hip/side)
+    this.prizePlushDinoGroup = this.buildPlushDinoGroup(g);
+    this.prizePlushDinoGroup.position.set(0.21, 0.03, 0.06);
+    this.prizePlushDinoGroup.rotation.y = 0.45;
+    this.prizePlushDinoGroup.visible = false;
+    this.pelvisGroup.add(this.prizePlushDinoGroup);
+
     // Right Arm (-X)
     this.rightArmPivot = new THREE.Group();
     this.rightArmPivot.position.set(-shoulderX, shoulderY, 0);
     this.torsoGroup.add(this.rightArmPivot);
-    addMesh(this.rightArmPivot, g.upperArm, sleeveMat, 0, -0.12, 0, true);
+    addCoreMesh(this.rightArmPivot, g.upperArm, sleeveMat, 0, -0.12, 0);
 
     this.rightForearmPivot = new THREE.Group();
     this.rightForearmPivot.position.set(0, -0.24, 0);
     this.rightArmPivot.add(this.rightForearmPivot);
-    addMesh(this.rightForearmPivot, g.forearm, forearmMat, 0, -0.11, 0, true);
+    addCoreMesh(this.rightForearmPivot, g.forearm, forearmMat, 0, -0.11, 0);
     addMesh(this.rightForearmPivot, g.hand, handMat, 0, -0.23, 0, false);
 
     this.rightHandSocket = new THREE.Group();
@@ -649,13 +780,13 @@ export class CharacterRig {
     this.leftLegPivot = new THREE.Group();
     this.leftLegPivot.position.set(hipX, -0.04, 0);
     this.pelvisGroup.add(this.leftLegPivot);
-    addMesh(this.leftLegPivot, g.thigh, bottomMat, 0, -0.19, 0, true);
+    addCoreMesh(this.leftLegPivot, g.thigh, bottomMat, 0, -0.19, 0);
 
     this.leftKneePivot = new THREE.Group();
     this.leftKneePivot.position.set(0, -0.39, 0);
     this.leftLegPivot.add(this.leftKneePivot);
-    addMesh(this.leftKneePivot, g.shin, bottomMat, 0, -0.19, 0, true);
-    addMesh(this.leftKneePivot, g.shoeBody, shoeMat, 0, -0.38, 0.045, true);
+    addCoreMesh(this.leftKneePivot, g.shin, bottomMat, 0, -0.19, 0);
+    addMesh(this.leftKneePivot, g.shoeBody, shoeMat, 0, -0.38, 0.045, false);
     addMesh(this.leftKneePivot, g.shoeSole, soleMat, 0, -0.424, 0.045, false);
     this.leftSpeedTrim = addMesh(this.leftKneePivot, g.shoeTrim, speedGlowMat, 0, -0.405, 0.045, false);
     this.leftSpeedTrim.visible = false;
@@ -664,13 +795,13 @@ export class CharacterRig {
     this.rightLegPivot = new THREE.Group();
     this.rightLegPivot.position.set(-hipX, -0.04, 0);
     this.pelvisGroup.add(this.rightLegPivot);
-    addMesh(this.rightLegPivot, g.thigh, bottomMat, 0, -0.19, 0, true);
+    addCoreMesh(this.rightLegPivot, g.thigh, bottomMat, 0, -0.19, 0);
 
     this.rightKneePivot = new THREE.Group();
     this.rightKneePivot.position.set(0, -0.39, 0);
     this.rightLegPivot.add(this.rightKneePivot);
-    addMesh(this.rightKneePivot, g.shin, bottomMat, 0, -0.19, 0, true);
-    addMesh(this.rightKneePivot, g.shoeBody, shoeMat, 0, -0.38, 0.045, true);
+    addCoreMesh(this.rightKneePivot, g.shin, bottomMat, 0, -0.19, 0);
+    addMesh(this.rightKneePivot, g.shoeBody, shoeMat, 0, -0.38, 0.045, false);
     addMesh(this.rightKneePivot, g.shoeSole, soleMat, 0, -0.424, 0.045, false);
     this.rightSpeedTrim = addMesh(this.rightKneePivot, g.shoeTrim, speedGlowMat, 0, -0.405, 0.045, false);
     this.rightSpeedTrim.visible = false;
@@ -685,11 +816,12 @@ export class CharacterRig {
     darkMat: THREE.Material
   ): void {
     const headMesh = addMesh(this.headGroup, g.mascotHead, primaryMat, 0, 0.14, 0, true);
+    this.shadowCasters.push(headMesh);
     if (variant === 'bear') {
       // Sunny Bear: oversized round ears, warm muzzle, cheerful cheeks
       headMesh.scale.set(1.06, 0.98, 1.0);
-      addMesh(this.headGroup, g.mascotEar, primaryMat, 0.21, 0.35, 0, true);
-      addMesh(this.headGroup, g.mascotEar, primaryMat, -0.21, 0.35, 0, true);
+      addMesh(this.headGroup, g.mascotEar, primaryMat, 0.21, 0.35, 0, false);
+      addMesh(this.headGroup, g.mascotEar, primaryMat, -0.21, 0.35, 0, false);
       addMesh(this.headGroup, g.mascotInnerEar, accentMat, 0.21, 0.35, 0.045, false);
       addMesh(this.headGroup, g.mascotInnerEar, accentMat, -0.21, 0.35, 0.045, false);
 
@@ -715,7 +847,7 @@ export class CharacterRig {
     } else {
       // Astro Dino: rounded snout, sunny coral crest spikes, glowing astro visor!
       headMesh.scale.set(0.98, 1.0, 1.08);
-      addMesh(this.headGroup, g.dinoSnout, primaryMat, 0, 0.09, 0.24, true);
+      addMesh(this.headGroup, g.dinoSnout, primaryMat, 0, 0.09, 0.24, false);
 
       const crestMat = getMaterial(0xff6b4a, 0.5, 0.1);
       for (let i = 0; i < 4; i++) {
@@ -760,51 +892,51 @@ export class CharacterRig {
   ): void {
     switch (style) {
       case 'short': {
-        const crown = addMesh(this.headGroup, g.hairCrown, hairMat, 0, 0.145, -0.008, true);
+        const crown = addMesh(this.headGroup, g.hairCrown, hairMat, 0, 0.145, -0.008, false);
         crown.scale.set(0.98, 1.05, 1.02);
         break;
       }
       case 'bob': {
-        addMesh(this.headGroup, g.hairCrown, hairMat, 0, 0.145, -0.005, true);
-        const back = addMesh(this.headGroup, g.hairBackBob, hairMat, 0, 0.12, -0.015, true);
+        addMesh(this.headGroup, g.hairCrown, hairMat, 0, 0.145, -0.005, false);
+        const back = addMesh(this.headGroup, g.hairBackBob, hairMat, 0, 0.12, -0.015, false);
         back.rotation.y = Math.PI;
         addMesh(this.headGroup, g.hairSide, hairMat, 0.128, 0.09, -0.02, false);
         addMesh(this.headGroup, g.hairSide, hairMat, -0.128, 0.09, -0.02, false);
         break;
       }
       case 'ponytail': {
-        addMesh(this.headGroup, g.hairCrown, hairMat, 0, 0.145, -0.006, true);
-        const pony = addMesh(this.headGroup, g.hairPonytail, hairMat, 0, 0.11, -0.175, true);
+        addMesh(this.headGroup, g.hairCrown, hairMat, 0, 0.145, -0.006, false);
+        const pony = addMesh(this.headGroup, g.hairPonytail, hairMat, 0, 0.11, -0.175, false);
         pony.rotation.x = 0.42;
         break;
       }
       case 'afro': {
-        const afro = addMesh(this.headGroup, g.hairAfro, hairMat, 0, 0.19, -0.025, true);
+        const afro = addMesh(this.headGroup, g.hairAfro, hairMat, 0, 0.19, -0.025, false);
         afro.scale.set(1.05, 0.96, 1.02);
         break;
       }
       case 'cap': {
-        addMesh(this.headGroup, g.capDome, accentMat, 0, 0.155, -0.005, true);
+        addMesh(this.headGroup, g.capDome, accentMat, 0, 0.155, -0.005, false);
         const brim = addMesh(this.headGroup, g.capBrim, accentMat, 0, 0.165, 0.1, false);
         brim.rotation.x = 0.08;
         break;
       }
       case 'sunhat': {
         const strawMat = getMaterial(0xf3d7a1, 0.85, 0.02);
-        addMesh(this.headGroup, g.capDome, strawMat, 0, 0.165, 0, true);
-        addMesh(this.headGroup, g.sunhatBrim, strawMat, 0, 0.175, 0, true);
+        addMesh(this.headGroup, g.capDome, strawMat, 0, 0.165, 0, false);
+        addMesh(this.headGroup, g.sunhatBrim, strawMat, 0, 0.175, 0, false);
         addMesh(this.headGroup, g.sunhatBand, accentMat, 0, 0.195, 0, false);
         break;
       }
       case 'hard_hat': {
         const hatMat = getMaterial(0xfacc15, 0.35, 0.15);
-        addMesh(this.headGroup, g.hardHatDome, hatMat, 0, 0.16, 0, true);
+        addMesh(this.headGroup, g.hardHatDome, hatMat, 0, 0.16, 0, false);
         addMesh(this.headGroup, g.hardHatRim, hatMat, 0, 0.165, 0.015, false);
         addMesh(this.headGroup, g.hardHatRidge, hatMat, 0, 0.305, 0, false);
         break;
       }
       case 'janitor_cap': {
-        addMesh(this.headGroup, g.capDome, topMat, 0, 0.155, -0.004, true);
+        addMesh(this.headGroup, g.capDome, topMat, 0, 0.155, -0.004, false);
         const brim = addMesh(this.headGroup, g.capBrim, getMaterial(0x0f172a, 0.5, 0.1), 0, 0.165, 0.1, false);
         brim.rotation.x = 0.1;
         break;
@@ -917,6 +1049,215 @@ export class CharacterRig {
     addMesh(grp, g.plushLimb, furMat, -0.075, -0.04, 0.04, false);
     const bow = addMesh(grp, g.plushEar, bowMat, 0, 0.068, 0.072, false);
     bow.scale.set(1.5, 0.7, 0.6);
+
+    return grp;
+  }
+
+  private buildPartyHatGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const coneMat = getMaterial(0xec4899, 0.45, 0.08);
+    const brimMat = getMaterial(0xfde047, 0.4, 0.1, 0xfde047, 0.18);
+    const stripeCyanMat = getMaterial(0x22d3c5, 0.35, 0.1, 0x22d3c5, 0.25);
+    const stripeGoldMat = getMaterial(0xfbbf24, 0.35, 0.15, 0xfbbf24, 0.22);
+    const pomMat = getMaterial(0xfef08a, 0.5, 0.05, 0xf472b6, 0.55);
+
+    addMesh(grp, g.partyHatCone, coneMat, 0, 0.115, 0, false);
+
+    const brim = addMesh(grp, g.partyHatBrim, brimMat, 0, 0.008, 0, false);
+    brim.rotation.x = Math.PI * 0.5;
+
+    const stripeLow = addMesh(grp, g.partyHatStripeLow, stripeCyanMat, 0, 0.068, 0, false);
+    stripeLow.rotation.x = Math.PI * 0.5;
+
+    const stripeHigh = addMesh(grp, g.partyHatStripeHigh, stripeGoldMat, 0, 0.135, 0, false);
+    stripeHigh.rotation.x = Math.PI * 0.5;
+
+    addMesh(grp, g.partyHatPom, pomMat, 0, 0.238, 0, false);
+
+    return grp;
+  }
+
+  private buildCameraStrapGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const strapMat = getMaterial(0x334155, 0.75, 0.05);
+    const bodyMat = getMaterial(0x1e293b, 0.68, 0.12);
+    const chromeMat = getMaterial(0xcbd5e1, 0.24, 0.82);
+    const lensRingMat = getMaterial(0x94a3b8, 0.22, 0.85);
+    const glassMat = getMaterial(0x0ea5e9, 0.1, 0.9, 0x0284c7, 0.28);
+    const flashMat = getMaterial(0xfef08a, 0.2, 0.1, 0xfbbf24, 0.45);
+    const shutterMat = getMaterial(0xff6b4a, 0.35, 0.2);
+
+    // Lanyard straps draping from collar to camera shoulders
+    const strapL = addMesh(grp, g.cameraStrapSeg, strapMat, 0.062, 0.13, -0.025, false);
+    strapL.rotation.z = -0.14;
+    strapL.rotation.x = -0.18;
+    const strapR = addMesh(grp, g.cameraStrapSeg, strapMat, -0.062, 0.13, -0.025, false);
+    strapR.rotation.z = 0.14;
+    strapR.rotation.x = -0.18;
+
+    // Retro body & metallic top plate
+    addMesh(grp, g.cameraBody, bodyMat, 0, 0, 0.015, false);
+    addMesh(grp, g.cameraTopPlate, chromeMat, 0, 0.044, 0.015, false);
+
+    // Protruding lens & reflective glass element
+    const lens = addMesh(grp, g.cameraLens, lensRingMat, 0.008, -0.004, 0.046, false);
+    lens.rotation.x = Math.PI * 0.5;
+    const glass = addMesh(grp, g.cameraLensGlass, glassMat, 0.008, -0.004, 0.064, false);
+    glass.rotation.x = Math.PI * 0.5;
+
+    // Warm flash & red shutter button
+    addMesh(grp, g.cameraFlash, flashMat, -0.042, 0.044, 0.042, false);
+    const shutter = addMesh(grp, g.cameraFlash, shutterMat, 0.046, 0.06, 0.015, false);
+    shutter.scale.set(0.55, 0.55, 0.9);
+
+    return grp;
+  }
+
+  private buildPlushDinoGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const tealMat = getMaterial(0x10b981, 0.88, 0.02);
+    const darkTealMat = getMaterial(0x059669, 0.88, 0.02);
+    const bellyMat = getMaterial(0xd1fae5, 0.88, 0.0);
+    const spikeMat = getMaterial(0xff6b4a, 0.55, 0.05);
+    const eyeMat = getMaterial(0x0f172a, 0.2, 0.1);
+
+    const body = addMesh(grp, g.plushBody, tealMat, 0, 0, 0, false);
+    body.scale.set(0.95, 1.05, 0.92);
+    const belly = addMesh(grp, g.plushBody, bellyMat, 0, -0.005, 0.048, false);
+    belly.scale.set(0.66, 0.75, 0.5);
+
+    addMesh(grp, g.plushDinoHead, tealMat, 0, 0.115, 0.024, false);
+    addMesh(grp, g.plushDinoEye, eyeMat, 0.042, 0.13, 0.062, false);
+    addMesh(grp, g.plushDinoEye, eyeMat, -0.042, 0.13, 0.062, false);
+
+    // Cute stubby arms & feet
+    const armL = addMesh(grp, g.plushLimb, darkTealMat, 0.072, 0.025, 0.048, false);
+    armL.scale.setScalar(0.8);
+    const armR = addMesh(grp, g.plushLimb, darkTealMat, -0.072, 0.025, 0.048, false);
+    armR.scale.setScalar(0.8);
+    addMesh(grp, g.plushLimb, darkTealMat, 0.052, -0.078, 0.02, false);
+    addMesh(grp, g.plushLimb, darkTealMat, -0.052, -0.078, 0.02, false);
+
+    // Mini tail
+    const tail = addMesh(grp, g.plushDinoTail, tealMat, 0, -0.02, -0.098, false);
+    tail.rotation.x = -Math.PI * 0.62;
+
+    // Coral dorsal spikes
+    const sp1 = addMesh(grp, g.plushDinoSpike, spikeMat, 0, 0.165, 0.01, false);
+    sp1.rotation.x = -0.25;
+    const sp2 = addMesh(grp, g.plushDinoSpike, spikeMat, 0, 0.11, -0.052, false);
+    sp2.rotation.x = -0.95;
+    const sp3 = addMesh(grp, g.plushDinoSpike, spikeMat, 0, 0.04, -0.088, false);
+    sp3.rotation.x = -1.25;
+
+    return grp;
+  }
+
+  private buildCottonCrownGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const haloMat = getMaterial(0xf9a8d4, 0.25, 0.1, 0xf472b6, 0.85);
+    const cyanPuffMat = getMaterial(0x67e8f9, 0.3, 0.1, 0x22d3ee, 0.8);
+    const lilacPuffMat = getMaterial(0xd8b4fe, 0.3, 0.1, 0xc084fc, 0.8);
+
+    const ring = addMesh(grp, g.cottonHaloRing, haloMat, 0, 0, 0, false);
+    ring.rotation.x = Math.PI * 0.5;
+
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2;
+      const mat = i % 2 === 0 ? cyanPuffMat : lilacPuffMat;
+      addMesh(grp, g.cottonHaloPuff, mat, Math.cos(ang) * 0.145, 0.015, Math.sin(ang) * 0.145, false);
+    }
+
+    return grp;
+  }
+
+  private buildRetroHeadphonesGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const bandMat = getMaterial(0x1e1b4b, 0.32, 0.45);
+    const cupMat = getMaterial(0x312e81, 0.28, 0.55);
+    const cushionMat = getMaterial(0x0f172a, 0.85, 0.05);
+    const ledVioletMat = getMaterial(0xc084fc, 0.18, 0.3, 0xa855f7, 0.95);
+    const ledCyanMat = getMaterial(0x22d3c5, 0.2, 0.3, 0x22d3c5, 0.7);
+
+    // Over-the-head arch
+    addMesh(grp, g.headphonesBand, bandMat, 0, 0, 0, false);
+    const topGlow = addMesh(grp, g.cameraFlash, ledCyanMat, 0, 0.172, 0, false);
+    topGlow.scale.set(2.4, 0.65, 1.2);
+
+    // Left & right over-ear cups (+X / -X)
+    for (const side of [1, -1]) {
+      const cup = addMesh(grp, g.headphonesCup, cupMat, side * 0.162, 0, 0, false);
+      cup.rotation.z = Math.PI * 0.5;
+
+      const cushion = addMesh(grp, g.headphonesCushion, cushionMat, side * 0.144, 0, 0, false);
+      cushion.rotation.y = Math.PI * 0.5;
+
+      const ledRing = addMesh(grp, g.headphonesLedRing, ledVioletMat, side * 0.184, 0, 0, false);
+      ledRing.rotation.y = Math.PI * 0.5;
+    }
+
+    return grp;
+  }
+
+  private buildVipCapeGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const crimsonMat = getMaterial(0xdc2626, 0.52, 0.08, 0x7f1d1d, 0.16);
+    const goldMat = getMaterial(0xfbbf24, 0.24, 0.86, 0xf59e0b, 0.32);
+
+    // Flowing heroic crimson cape panels hanging from shoulder pivot
+    addMesh(grp, g.capeUpper, crimsonMat, 0, -0.22, -0.015, false);
+    const lower = addMesh(grp, g.capeLower, crimsonMat, 0, -0.57, -0.032, false);
+    lower.rotation.x = 0.08;
+
+    // Gold trim along bottom hem & sides
+    addMesh(grp, g.capeTrimBottom, goldMat, 0, -0.73, -0.044, false);
+    const sideL = addMesh(grp, g.capeTrimSide, goldMat, 0.195, -0.37, -0.025, false);
+    sideL.rotation.z = 0.065;
+    const sideR = addMesh(grp, g.capeTrimSide, goldMat, -0.195, -0.37, -0.025, false);
+    sideR.rotation.z = -0.065;
+
+    // Twin gleaming gold shoulder clasps
+    addMesh(grp, g.capeClasp, goldMat, 0.165, 0.005, 0.035, false);
+    addMesh(grp, g.capeClasp, goldMat, -0.165, 0.005, 0.035, false);
+
+    // Champion gold crest emblem on back
+    const emblem = addMesh(grp, g.capeEmblem, goldMat, 0, -0.31, -0.032, false);
+    emblem.scale.set(1.15, 1.35, 0.35);
+
+    grp.rotation.x = 0.14;
+    return grp;
+  }
+
+  private buildExpressCharmGroup(g: SharedGeos): THREE.Group {
+    const grp = new THREE.Group();
+    const ribbonMat = getMaterial(0xe11d48, 0.55, 0.1);
+    const goldMat = getMaterial(0xfbbf24, 0.18, 0.92, 0xf59e0b, 0.45);
+    const starGlowMat = getMaterial(0xfef08a, 0.15, 0.6, 0xfbbf24, 0.85);
+
+    addMesh(grp, g.expressRibbon, ribbonMat, 0, 0.028, -0.003, false);
+
+    const disc = addMesh(grp, g.expressDisc, goldMat, 0, 0, 0, false);
+    disc.rotation.x = Math.PI * 0.5;
+
+    const starGrp = new THREE.Group();
+    starGrp.position.set(0, 0, 0.008);
+    grp.add(starGrp);
+    const core = addMesh(starGrp, g.expressStarCore, starGlowMat, 0, 0, 0, false);
+    core.scale.set(1, 1, 0.45);
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      const ray = addMesh(
+        starGrp,
+        g.expressStarRay,
+        starGlowMat,
+        Math.sin(ang) * 0.018,
+        Math.cos(ang) * 0.018,
+        0,
+        false
+      );
+      ray.rotation.z = -ang;
+      ray.scale.set(1, 1, 0.45);
+    }
 
     return grp;
   }
@@ -1057,19 +1398,54 @@ export class CharacterRig {
   }
 
   /**
+   * Toggles shadow casting on core body meshes (torso/head/limbs) for camera-distance LOD.
+   */
+  public setCastShadow(enabled: boolean): void {
+    if (this.shadowsEnabled === enabled) return;
+    this.shadowsEnabled = enabled;
+    for (let i = 0; i < this.shadowCasters.length; i++) {
+      this.shadowCasters[i].castShadow = enabled;
+    }
+  }
+
+  /**
    * Visibly equips unlocked carnival wearable prizes directly onto the character rig.
    */
   public setEquippedPrizes(prizes: WearablePrizeId[]): void {
     const set = new Set<WearablePrizeId>(prizes);
     const hasNeonShades = set.has('neon_shades');
+    const hasBear = set.has('plush_bear');
+    const hasDino = set.has('plush_dino');
+    const hasCrown = set.has('golden_crown');
+    const hasPartyHat = set.has('party_hat');
 
     this.prizeShadesGroup.visible = hasNeonShades;
     if (this.defaultShadesGroup) {
       this.defaultShadesGroup.visible = !hasNeonShades;
     }
-    this.prizeCrownGroup.visible = set.has('golden_crown');
+    this.prizeCrownGroup.visible = hasCrown;
     this.prizeStarBalloonGroup.visible = set.has('star_balloon');
-    this.prizePlushGroup.visible = set.has('plush_bear');
+    this.prizePlushGroup.visible = hasBear;
+    this.prizePartyHatGroup.visible = hasPartyHat;
+    this.prizeCameraStrapGroup.visible = set.has('camera_strap');
+    this.prizePlushDinoGroup.visible = hasDino;
+    this.prizeCottonCrownGroup.visible = set.has('cotton_crown');
+    this.prizeHeadphonesGroup.visible = set.has('retro_headphones');
+    this.prizeVipCapeGroup.visible = set.has('vip_cape');
+    this.prizeExpressCharmGroup.visible = set.has('express_charm');
+
+    // Keep Plush Dino & Plush Bear neatly spaced along the left hip if both are equipped
+    if (hasBear && hasDino) {
+      this.prizePlushDinoGroup.position.set(0.22, 0.03, -0.08);
+      this.prizePlushDinoGroup.rotation.y = 1.15;
+    } else {
+      this.prizePlushDinoGroup.position.set(0.21, 0.03, 0.06);
+      this.prizePlushDinoGroup.rotation.y = 0.45;
+    }
+
+    // Float Cotton Candy Halo slightly higher when paired with crown or party hat
+    const haloLift = hasPartyHat ? 0.14 : hasCrown ? 0.06 : 0;
+    this.prizeCottonCrownGroup.position.y = this.cottonHaloBaseY + haloLift;
 
     const hasSpeedSneakers = set.has('speed_sneakers');
     this.leftSpeedTrim.visible = hasSpeedSneakers;
@@ -1308,6 +1684,32 @@ export class CharacterRig {
       const armPitch = this.leftArmPivot.rotation.x + this.leftForearmPivot.rotation.x;
       this.prizeStarBalloonGroup.rotation.x = -armPitch + Math.sin(elapsed * 2.8) * 0.09;
       this.prizeStarBalloonGroup.rotation.z = Math.cos(elapsed * 2.1) * 0.09;
+    }
+
+    // Heroic VIP cape flow & coastal breeze wave
+    if (this.prizeVipCapeGroup.visible) {
+      const speedFactor = mode === 'sit' ? 0 : Math.min(0.62, speed * 0.085);
+      const jumpLift = mode === 'jump' ? 0.22 : 0;
+      const flutter = Math.sin(elapsed * (3.2 + speed * 0.6) + this.walkPhase) * (0.045 + speedFactor * 0.14);
+      const targetCapeX = (mode === 'sit' ? 0.05 : 0.14) + speedFactor + jumpLift + flutter;
+      this.prizeVipCapeGroup.rotation.x = THREE.MathUtils.lerp(
+        this.prizeVipCapeGroup.rotation.x,
+        targetCapeX,
+        blend
+      );
+      this.prizeVipCapeGroup.rotation.z = Math.cos(elapsed * 2.4 + this.walkPhase) * 0.035;
+    }
+
+    // Floating pastel halo shimmer spin
+    if (this.prizeCottonCrownGroup.visible) {
+      this.prizeCottonCrownGroup.rotation.y = elapsed * 1.15;
+      const haloLift = this.prizePartyHatGroup.visible
+        ? 0.14
+        : this.prizeCrownGroup.visible
+          ? 0.06
+          : 0;
+      this.prizeCottonCrownGroup.position.y =
+        this.cottonHaloBaseY + haloLift + Math.sin(elapsed * 2.6 + this.walkPhase) * 0.016;
     }
   }
 

@@ -4,9 +4,32 @@ export const GRID_SIZE = 32;
 export const CELL_SIZE = 4; // 4 meters per cell => 128m x 128m park
 export const PARK_HALF_SIZE = (GRID_SIZE * CELL_SIZE) / 2; // 64m
 
+export const MAX_BACKPACK_SLOTS = 8;
+export const PRIZE_TRADEBACK_RATIO = 0.2; // 20% carnival ticket refund on prize trade-in
+
 export type GameMode = 'build' | 'play';
 export type TimeOfDay = 'day' | 'golden' | 'night';
-export type GraphicsQuality = 'high' | 'ultra';
+export type GraphicsQuality = 'perf' | 'high' | 'ultra';
+export type UserRole = 'admin' | 'guest';
+
+export type ParkZoneId =
+  | 'celebration_plaza'
+  | 'thrill_zone'
+  | 'family_zone'
+  | 'midway_boardwalk';
+
+export interface ParkZoneMeta {
+  id: ParkZoneId;
+  name: string;
+  subtitle: string;
+  accentColor: string;
+  bounds: {
+    minGx: number;
+    maxGx: number;
+    minGz: number;
+    maxGz: number;
+  };
+}
 
 export type BuildingCategory = 'ride' | 'food' | 'carnival' | 'path' | 'scenery';
 
@@ -38,7 +61,72 @@ export type BuildingTypeId =
 export type CarnivalGameType = 'ring_toss' | 'balloon_dart' | 'shooting_gallery';
 
 export type HeldItemType = 'none' | 'burger' | 'fries' | 'icecream' | 'churro' | 'smoothie' | 'balloon';
-export type WearablePrizeId = 'neon_shades' | 'golden_crown' | 'star_balloon' | 'plush_bear' | 'speed_sneakers';
+
+export type WearablePrizeId =
+  | 'neon_shades'
+  | 'star_balloon'
+  | 'party_hat'
+  | 'camera_strap'
+  | 'plush_bear'
+  | 'plush_dino'
+  | 'cotton_crown'
+  | 'speed_sneakers'
+  | 'retro_headphones'
+  | 'vip_cape'
+  | 'golden_crown'
+  | 'express_charm';
+
+export type BackpackItem =
+  | {
+      uid: string;
+      kind: 'food';
+      foodId: string;
+      name: string;
+      heldItem: HeldItemType;
+      energyRestore: number;
+      accentColor: string;
+    }
+  | {
+      uid: string;
+      kind: 'prize';
+      prizeId: WearablePrizeId;
+      name: string;
+      ticketCost: number;
+      accentColor: string;
+    };
+
+export interface ParkFeedbackEntry {
+  id: string;
+  author: string;
+  rating: number;
+  category: 'Rides' | 'Food' | 'Cleanliness' | 'Carnival' | 'General';
+  comment: string;
+  timestamp: number;
+}
+
+export interface RideQueueStatus {
+  buildingUid: string;
+  rideName: string;
+  positionInLine: number;
+  totalInLine: number;
+  estWaitSeconds: number;
+  fastPassCost: number;
+}
+
+export interface TimeClockState {
+  hour24: number;
+  formattedTime: string;
+  periodLabel: string;
+  autoCycle: boolean;
+  targetGuestRatio: number;
+}
+
+export interface BuildTutorialStep {
+  id: string;
+  title: string;
+  instruction: string;
+  completed: boolean;
+}
 
 export interface FoodMenuItem {
   id: string;
@@ -62,6 +150,7 @@ export interface CatalogItem {
   id: BuildingTypeId;
   name: string;
   category: BuildingCategory;
+  zone?: ParkZoneId;
   cost: number;
   upkeepPerMin: number;
   ticketIncome?: number; // Park guest revenue per ride/purchase
@@ -174,6 +263,11 @@ export interface PlayerState {
   ridingBuildingUid: string | null;
   rideCameraMode: 'pov' | 'orbit';
   rideThrill: number; // 0 .. 100
+  backpack?: BackpackItem[];
+  maxBackpackSlots?: number;
+  currentZone?: ParkZoneId;
+  queueStatus?: RideQueueStatus | null;
+  role?: UserRole;
 }
 
 export interface GridCoords {
@@ -205,4 +299,30 @@ export function worldToGrid(wx: number, wz: number): GridCoords {
     gx: Math.floor(wx / CELL_SIZE + GRID_SIZE * 0.5),
     gz: Math.floor(wz / CELL_SIZE + GRID_SIZE * 0.5),
   };
+}
+
+/**
+ * Resolves which themed park zone contains the given grid cell.
+ * Partitions the entire 32x32 grid deterministically into 4 zones:
+ * - Thrill Zone: North coaster skyline (gz <= 11) + East Skyfall Plunge wing (gx >= 23, gz <= 19)
+ * - Family & Kids Zone: West boardwalk & palm gardens (gx <= 11, gz 12..25)
+ * - Celebration Plaza: South-Center entrance boulevard & centerpiece (gx 12..19, gz >= 12)
+ * - Midway & Cafe Boardwalk: East-South carnival boardwalk & South-West cafe anchor
+ */
+export function getZoneAtGrid(gx: number, gz: number): ParkZoneId {
+  if (gz <= 11 || (gx >= 23 && gz <= 19)) {
+    return 'thrill_zone';
+  }
+  if (gx <= 11 && gz <= 25) {
+    return 'family_zone';
+  }
+  if (gx >= 12 && gx <= 19) {
+    return 'celebration_plaza';
+  }
+  return 'midway_boardwalk';
+}
+
+export function getZoneAtWorld(wx: number, wz: number): ParkZoneId {
+  const { gx, gz } = worldToGrid(wx, wz);
+  return getZoneAtGrid(gx, gz);
 }

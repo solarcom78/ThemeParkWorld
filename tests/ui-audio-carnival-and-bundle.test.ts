@@ -151,8 +151,16 @@ describe('UIManager (Build Mode HUD, Play Mode GTA HUD, Modals & Radar)', () => 
     expect(onVisit).toHaveBeenCalledTimes(1);
     expect(ui.isModalOpen()).toBe(false);
 
+    // Quality tier switching (3 tiers: perf, high, ultra)
+    ui.setQuality('perf');
+    expect(root.querySelector('[data-quality="perf"]')?.classList.contains('is-active')).toBe(true);
+    ui.setQuality('high');
+    expect(root.querySelector('[data-quality="high"]')?.classList.contains('is-active')).toBe(true);
+    ui.setQuality('ultra');
+    expect(root.querySelector('[data-quality="ultra"]')?.classList.contains('is-active')).toBe(true);
+
     // NPC Dialogue & Toasts
-    ui.showNPCDialogue('Sunny Bear', 'mascot', 'Welcome to Solar Coast!');
+    ui.showNPCDialogue('Sunny Bear', 'mascot', 'Welcome to Golden Valley Park!');
     expect(root.querySelector('.tpw-npc-dialogue')?.classList.contains('is-hidden')).toBe(false);
     ui.showToast('Test Toast', 'gold');
     expect(root.querySelectorAll('.tpw-toast').length).toBeGreaterThan(0);
@@ -162,21 +170,27 @@ describe('UIManager (Build Mode HUD, Play Mode GTA HUD, Modals & Radar)', () => 
   });
 });
 
-describe('Standalone ThemeParkWorld.html Bundle Integrity', () => {
+describe('Standalone ThemeParkWorld.html & docs/index.html Bundle Integrity', () => {
   it('exists, inlines CSS/JS without unreplaced /assets/ links, and parses cleanly', () => {
-    const htmlPath = path.resolve(import.meta.dirname, '..', 'ThemeParkWorld.html');
-    expect(fs.existsSync(htmlPath)).toBe(true);
+    const targets = [
+      path.resolve(import.meta.dirname, '..', 'ThemeParkWorld.html'),
+      path.resolve(import.meta.dirname, '..', 'docs', 'index.html'),
+    ];
 
-    const html = fs.readFileSync(htmlPath, 'utf8');
-    expect(html).not.toContain('href="/assets/');
-    expect(html).not.toContain('src="/assets/');
-    expect(html).toContain('<style>');
-    expect(html).toContain('<script>');
+    for (const htmlPath of targets) {
+      expect(fs.existsSync(htmlPath), `Missing standalone bundle: ${htmlPath}`).toBe(true);
 
-    const scriptMatch = html.match(/<script>\n([\s\S]*?)\n    <\/script>/);
-    expect(scriptMatch).not.toBeNull();
-    const scriptBody = scriptMatch![1];
-    expect(scriptBody).not.toContain('</body>');
-    expect(() => new Function(scriptBody)).not.toThrow();
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      expect(html).not.toContain('href="/assets/');
+      expect(html).not.toContain('src="/assets/');
+      expect(html).toContain('<style>');
+      expect(html).toContain('<script>');
+
+      const scriptMatch = html.match(/<script>\n([\s\S]*?)\n    <\/script>/);
+      expect(scriptMatch).not.toBeNull();
+      const scriptBody = scriptMatch![1];
+      expect(scriptBody).not.toContain('</body>');
+      expect(() => new Function(scriptBody)).not.toThrow();
+    }
   });
 });

@@ -62,12 +62,20 @@ describe('CharacterRig (Articulated 3D Avatar & Accessories)', () => {
 
     const allPrizes: WearablePrizeId[] = [
       'neon_shades',
-      'golden_crown',
       'star_balloon',
+      'party_hat',
+      'camera_strap',
       'plush_bear',
+      'plush_dino',
+      'cotton_crown',
       'speed_sneakers',
+      'retro_headphones',
+      'vip_cape',
+      'golden_crown',
+      'express_charm',
     ];
     expect(() => rig.setEquippedPrizes(allPrizes)).not.toThrow();
+    expect(() => rig.animate(0.016, 6.0, 2.5, 'run')).not.toThrow();
     expect(() => rig.setEquippedPrizes([])).not.toThrow();
     rig.dispose();
   });

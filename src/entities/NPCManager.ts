@@ -22,7 +22,7 @@ import {
 
 type ReactionKind = 'smile' | 'star' | 'burger' | 'ticket' | 'heart' | 'wrench' | 'sparkle';
 
-type NPCState = 'strolling' | 'visiting' | 'working' | 'dancing' | 'vending';
+type NPCState = 'strolling' | 'visiting' | 'queuing' | 'working' | 'dancing' | 'vending' | 'leaving';
 
 interface NPCEntity {
   id: string;
@@ -42,12 +42,33 @@ interface NPCEntity {
   targetBuildingUid: string | null;
   targetBuildingCategory: BuildingCategory | null;
   vendorBuildingUid: string | null;
+  queuedBuildingUid: string | null;
+  queueSlotIndex: number;
+  active: boolean;
+  animFrameOffset: number;
+  animAccumDt: number;
   eatTimer: number;
   reactionCooldown: number;
   particleCooldown: number;
   mascotVariant?: 'bear' | 'dino';
   mood: number; // 0..100
 }
+
+interface RideQueueRecord {
+  buildingUid: string;
+  targetSize: number; // 2..3
+  npcIds: string[];   // front-to-back order (slot 0, 1, 2)
+  slotPositions: THREE.Vector3[];
+  refillCooldown: number;
+  autoAdvanceTimer: number;
+}
+
+const MAX_RIDE_QUEUE_NPCS = 3;
+const QUEUE_SLOT_SPACING = 1.15;
+const PARK_ENTRANCE_X = 0;
+const PARK_ENTRANCE_Z = 56;
+const SHADOW_DIST_SQ = 28 * 28;
+const ANIM_THROTTLE_DIST_SQ = 42 * 42;
 
 interface FloatingReaction {
   sprite: THREE.Sprite;
@@ -314,6 +335,8 @@ export class NPCManager {
   private readonly rootGroup: THREE.Group;
 
   private npcs: NPCEntity[] = [];
+  private readonly npcById = new Map<string, NPCEntity>();
+  private readonly rideQueues = new Map<string, RideQueueRecord>();
   private reactions: FloatingReaction[] = [];
   private particles: EffectParticle[] = [];
 
@@ -321,6 +344,16 @@ export class NPCManager {
   private happiness = 85;
   private cleanliness = 93;
   private hypeBoost = 0;
+
+  // Dynamic time-of-day crowd scaling state
+  private maxGuests = 68;
+  private targetGuestRatio = 1.0;
+  private crowdAdjustTimer = 0;
+
+  // Camera-distance LOD & animation throttling state
+  private readonly cameraPos = new THREE.Vector3(0, 12, 48);
+  private hasCameraPos = false;
+  private frameCounter = 0;
 
   // Scratch vectors to avoid per-frame GC churn
   private readonly tmpDir = new THREE.Vector3();
@@ -404,6 +437,14 @@ export class NPCManager {
       npc.rig.dispose();
     }
     this.npcs = [];
+    this.npcById.clear();
+    this.rideQueues.clear();
+
+    this.maxGuests = Math.max(0, Math.floor(initialGuests));
+    const initialActiveTarget =
+      this.maxGuests > 0
+        ? Math.max(1, Math.min(this.maxGuests, Math.round(this.maxGuests * this.targetGuestRatio)))
+        : 0;
 
     // 1. Auto-sync Vendors for every food stall & carnival/prize booth
     this.syncStaffWithBuildings();
@@ -413,15 +454,26 @@ export class NPCManager {
     for (let i = 0; i < 3; i++) this.spawnStaff('janitor');
     for (let i = 0; i < 2; i++) this.spawnStaff('mascot');
 
-    // 3. Diverse Bustling Guests (~68 by default)
-    for (let i = 0; i < initialGuests; i++) {
-      this.spawnGuest(i);
+    // 3. Diverse Bustling Guests (~68 by default; pooled cleanly for time-of-day scaling)
+    for (let i = 0; i < this.maxGuests; i++) {
+      const guest = this.spawnGuest(i);
+      if (i >= initialActiveTarget) {
+        this.deactivateGuest(guest);
+      }
+    }
+
+    // 4. Immediately seat 2-3 guests into every placed ride's visible queue
+    this.syncRideQueues(true);
+
+    // Apply current camera shadow LOD if camera position is already set
+    if (this.hasCameraPos) {
+      this.applyCameraShadowLOD();
     }
   }
 
   /**
-   * Keeps stall/booth vendors synchronized with current park buildings
-   * (1 vendor per food stall, carnival game, and prize booth).
+   * Keeps stall/booth vendors AND ride queue metadata synchronized with current park buildings
+   * (1 vendor per food stall, carnival game, and prize booth; 2-3 queued guests per ride).
    */
   public syncStaffWithBuildings(): void {
     const buildings = this.parkGrid.getAllBuildings();
@@ -438,6 +490,7 @@ export class NPCManager {
       if (npc.role === 'vendor' && (!npc.vendorBuildingUid || !validUids.has(npc.vendorBuildingUid))) {
         this.rootGroup.remove(npc.rig.group);
         npc.rig.dispose();
+        this.npcById.delete(npc.id);
         this.npcs.splice(i, 1);
       }
     }
@@ -473,6 +526,97 @@ export class NPCManager {
         this.spawnVendor(b, targetPos, targetYaw);
       }
     }
+
+    // Keep ride queue metadata & stand positions synced with placed/removed rides
+    this.syncRideQueues(false);
+  }
+
+  /**
+   * Returns the current number of active guest NPCs lined up in the queue for a ride (0..3).
+   */
+  public getRideQueueLength(buildingUid: string): number {
+    const record = this.rideQueues.get(buildingUid);
+    if (!record) return 0;
+    let count = 0;
+    for (let i = 0; i < record.npcIds.length; i++) {
+      const npc = this.npcById.get(record.npcIds[i]);
+      if (npc && npc.active && npc.state === 'queuing' && npc.queuedBuildingUid === buildingUid) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Returns a safe, non-clipping world stand position for slotIndex (0 = front of line)
+   * along a ride's entrance queue, facing the ride's worldCenter.
+   */
+  public getRideQueueStandPosition(buildingUid: string, slotIndex: number): THREE.Vector3 {
+    const clampedSlot = Math.max(0, Math.floor(slotIndex));
+    const record = this.rideQueues.get(buildingUid);
+    if (record && clampedSlot < record.slotPositions.length) {
+      return record.slotPositions[clampedSlot].clone();
+    }
+
+    const building = this.parkGrid.getBuildingByUid(buildingUid);
+    if (!building) {
+      return new THREE.Vector3(0, 0, 0);
+    }
+
+    const slots = this.computeRideQueueSlots(building, Math.max(clampedSlot + 1, 6));
+    if (record) {
+      record.slotPositions = slots;
+    }
+    return (slots[clampedSlot] ?? slots[slots.length - 1] ?? building.interactionPoint).clone();
+  }
+
+  /**
+   * Advances the front queued NPC off to ride/stroll happily and smoothly shifts the rest of the line forward.
+   */
+  public advanceRideQueue(buildingUid: string): void {
+    const record = this.rideQueues.get(buildingUid);
+    if (!record || record.npcIds.length === 0) return;
+
+    const frontId = record.npcIds.shift();
+    if (frontId) {
+      const frontNpc = this.npcById.get(frontId);
+      if (frontNpc && frontNpc.active) {
+        frontNpc.queuedBuildingUid = null;
+        frontNpc.queueSlotIndex = -1;
+        frontNpc.mood = Math.min(100, frontNpc.mood + 12);
+        if (frontNpc.reactionCooldown <= 0) {
+          this.spawnReaction(frontNpc.position, Math.random() < 0.6 ? 'star' : 'smile');
+          frontNpc.reactionCooldown = 10 + Math.random() * 8;
+        }
+        frontNpc.state = 'strolling';
+        this.assignGuestDestination(frontNpc, buildingUid);
+      }
+    }
+
+    this.reindexQueueRecord(record);
+    // Pause automatic refills briefly so a player advancing in line isn't cut in front of
+    record.refillCooldown = Math.max(record.refillCooldown, 6.0);
+    record.autoAdvanceTimer = 18 + Math.random() * 10;
+  }
+
+  /**
+   * Sets target guest crowd ratio in [0.3, 1.0] for time-of-day dynamic crowd scaling.
+   */
+  public setTargetGuestRatio(ratio: number): void {
+    this.targetGuestRatio = THREE.MathUtils.clamp(ratio, 0.3, 1.0);
+  }
+
+  public getTargetGuestRatio(): number {
+    return this.targetGuestRatio;
+  }
+
+  /**
+   * Updates camera world position used for distance-based shadow LOD (>28m) and limb animation throttling (>42m).
+   */
+  public setCameraPosition(pos: THREE.Vector3): void {
+    this.cameraPos.copy(pos);
+    this.hasCameraPos = true;
+    this.applyCameraShadowLOD();
   }
 
   /**
@@ -498,6 +642,7 @@ export class NPCManager {
     let vendors = 0;
     let mascots = 0;
     for (const npc of this.npcs) {
+      if (!npc.active) continue;
       if (npc.role === 'mechanic') mechanics++;
       else if (npc.role === 'janitor') janitors++;
       else if (npc.role === 'vendor') vendors++;
@@ -509,7 +654,7 @@ export class NPCManager {
   public getGuestCount(): number {
     let count = 0;
     for (const npc of this.npcs) {
-      if (npc.role === 'guest') count++;
+      if (npc.role === 'guest' && npc.active) count++;
     }
     return count;
   }
@@ -526,10 +671,10 @@ export class NPCManager {
     this.hypeBoost = Math.min(25, this.hypeBoost + amount);
     this.happiness = Math.min(100, this.happiness + amount * 0.8);
 
-    // Pop celebratory reactions across a few guests right away
+    // Pop celebratory reactions across a few active guests right away
     let popped = 0;
     for (const npc of this.npcs) {
-      if (npc.role === 'guest' && popped < 6 && Math.random() < 0.25) {
+      if (npc.role === 'guest' && npc.active && popped < 6 && Math.random() < 0.25) {
         npc.mood = Math.min(100, npc.mood + amount);
         this.spawnReaction(npc.position, Math.random() < 0.5 ? 'star' : 'heart');
         popped++;
@@ -540,6 +685,7 @@ export class NPCManager {
   public getMinimapBlips(): NPCMinimapBlip[] {
     const blips: NPCMinimapBlip[] = [];
     for (const npc of this.npcs) {
+      if (!npc.active) continue;
       blips.push({
         x: npc.position.x,
         z: npc.position.z,
@@ -560,6 +706,7 @@ export class NPCManager {
     let bestDistSq = maxDist * maxDist;
 
     for (const npc of this.npcs) {
+      if (!npc.active) continue;
       const dx = npc.position.x - pos.x;
       const dz = npc.position.z - pos.z;
       const dSq = dx * dx + dz * dz;
@@ -581,8 +728,8 @@ export class NPCManager {
   }
 
   /**
-   * Advances all NPC AI, pathfinding, organic crowd separation, animations,
-   * floating reactions, spark particles, and park satisfaction metrics.
+   * Advances all NPC AI, pathfinding, organic crowd separation, ride queues, dynamic crowd scaling,
+   * camera-distance LOD, animations, floating reactions, spark particles, and park satisfaction metrics.
    */
   public update(
     dt: number,
@@ -592,32 +739,53 @@ export class NPCManager {
     const clampedDt = Math.min(dt, 0.08);
     if (clampedDt <= 0) return;
 
+    this.frameCounter = (this.frameCounter + 1) % 3;
+
+    // Smoothly scale pooled guest crowd toward targetGuestRatio near the park entrance
+    this.updateDynamicCrowdScaling(clampedDt);
+
+    // Keep ride queues lively, refilling, and smoothly advancing
+    this.updateRideQueues(clampedDt, onRevenue);
+
     this.rebuildSpatialGrid();
 
     // Update metrics gently over time
     this.updateParkMetrics(clampedDt);
 
-    // Collect mascots for aura happiness checks
+    // Collect active mascots for aura happiness checks
     const mascots: NPCEntity[] = [];
     for (const npc of this.npcs) {
-      if (npc.role === 'mascot') mascots.push(npc);
+      if (npc.active && npc.role === 'mascot') mascots.push(npc);
     }
 
-    // Update each NPC
+    // Update each active NPC
     for (const npc of this.npcs) {
+      if (!npc.active) continue;
+
       npc.reactionCooldown = Math.max(0, npc.reactionCooldown - clampedDt);
       npc.particleCooldown = Math.max(0, npc.particleCooldown - clampedDt);
 
+      // Camera-distance shadow LOD (>28m disables castShadow) and limb animation throttling (>42m)
+      let farFromCamera = false;
+      if (this.hasCameraPos) {
+        const dx = npc.position.x - this.cameraPos.x;
+        const dy = npc.position.y - this.cameraPos.y;
+        const dz = npc.position.z - this.cameraPos.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        npc.rig.setCastShadow(distSq <= SHADOW_DIST_SQ);
+        farFromCamera = distSq > ANIM_THROTTLE_DIST_SQ;
+      }
+
       if (npc.role === 'vendor') {
-        this.updateVendor(npc, clampedDt, elapsed);
+        this.updateVendor(npc, clampedDt, elapsed, farFromCamera);
       } else if (npc.role === 'mechanic') {
-        this.updateMechanic(npc, clampedDt, elapsed);
+        this.updateMechanic(npc, clampedDt, elapsed, farFromCamera);
       } else if (npc.role === 'janitor') {
-        this.updateJanitor(npc, clampedDt, elapsed);
+        this.updateJanitor(npc, clampedDt, elapsed, farFromCamera);
       } else if (npc.role === 'mascot') {
-        this.updateMascot(npc, clampedDt, elapsed);
+        this.updateMascot(npc, clampedDt, elapsed, farFromCamera);
       } else {
-        this.updateGuest(npc, clampedDt, elapsed, mascots, onRevenue);
+        this.updateGuest(npc, clampedDt, elapsed, mascots, farFromCamera, onRevenue);
       }
     }
 
@@ -632,6 +800,8 @@ export class NPCManager {
       npc.rig.dispose();
     }
     this.npcs = [];
+    this.npcById.clear();
+    this.rideQueues.clear();
 
     for (const r of this.reactions) {
       r.material.dispose();
@@ -719,8 +889,9 @@ export class NPCManager {
     rig.group.rotation.y = yaw;
     this.rootGroup.add(rig.group);
 
+    const idNum = this.nextNpcId++;
     const npc: NPCEntity = {
-      id: `guest_${this.nextNpcId++}`,
+      id: `guest_${idNum}`,
       name: pick(GUEST_NAMES),
       role: 'guest',
       rig,
@@ -737,6 +908,11 @@ export class NPCManager {
       targetBuildingUid: null,
       targetBuildingCategory: null,
       vendorBuildingUid: null,
+      queuedBuildingUid: null,
+      queueSlotIndex: -1,
+      active: true,
+      animFrameOffset: idNum % 3,
+      animAccumDt: 0,
       eatTimer,
       reactionCooldown: 3 + Math.random() * 12,
       particleCooldown: 0,
@@ -744,6 +920,7 @@ export class NPCManager {
     };
 
     this.npcs.push(npc);
+    this.npcById.set(npc.id, npc);
     this.assignGuestDestination(npc);
     return npc;
   }
@@ -771,8 +948,9 @@ export class NPCManager {
     rig.group.rotation.y = yaw;
     this.rootGroup.add(rig.group);
 
+    const idNum = this.nextNpcId++;
     const npc: NPCEntity = {
-      id: `vendor_${this.nextNpcId++}`,
+      id: `vendor_${idNum}`,
       name: `${pick(VENDOR_NAMES)} (${def?.name ?? 'Booth'})`,
       role: 'vendor',
       rig,
@@ -789,6 +967,11 @@ export class NPCManager {
       targetBuildingUid: building.uid,
       targetBuildingCategory: def?.category ?? 'food',
       vendorBuildingUid: building.uid,
+      queuedBuildingUid: null,
+      queueSlotIndex: -1,
+      active: true,
+      animFrameOffset: idNum % 3,
+      animAccumDt: 0,
       eatTimer: 0,
       reactionCooldown: 6 + Math.random() * 10,
       particleCooldown: 0,
@@ -796,6 +979,7 @@ export class NPCManager {
     };
 
     this.npcs.push(npc);
+    this.npcById.set(npc.id, npc);
     return npc;
   }
 
@@ -851,8 +1035,9 @@ export class NPCManager {
     rig.group.rotation.y = yaw;
     this.rootGroup.add(rig.group);
 
+    const idNum = this.nextNpcId++;
     const npc: NPCEntity = {
-      id: `${role}_${this.nextNpcId++}`,
+      id: `${role}_${idNum}`,
       name,
       role,
       rig,
@@ -869,6 +1054,11 @@ export class NPCManager {
       targetBuildingUid: null,
       targetBuildingCategory: null,
       vendorBuildingUid: null,
+      queuedBuildingUid: null,
+      queueSlotIndex: -1,
+      active: true,
+      animFrameOffset: idNum % 3,
+      animAccumDt: 0,
       eatTimer: 0,
       reactionCooldown: 4 + Math.random() * 8,
       particleCooldown: 0,
@@ -877,11 +1067,596 @@ export class NPCManager {
     };
 
     this.npcs.push(npc);
+    this.npcById.set(npc.id, npc);
     if (role === 'mechanic') this.assignMechanicDestination(npc);
     else if (role === 'janitor') this.assignJanitorDestination(npc);
     else this.assignMascotDestination(npc);
 
     return npc;
+  }
+
+  // ==========================================================================
+  // Ride Queue Management
+  // ==========================================================================
+
+  private computeRideQueueSlots(
+    building: AnimatedBuildingInstance,
+    slotCount = 6
+  ): THREE.Vector3[] {
+    let outX = building.interactionPoint.x - building.worldCenter.x;
+    let outZ = building.interactionPoint.z - building.worldCenter.z;
+    const outLen = Math.hypot(outX, outZ);
+    if (outLen > 0.001) {
+      outX /= outLen;
+      outZ /= outLen;
+    } else {
+      outX = 0;
+      outZ = 1;
+    }
+
+    const sideX = -outZ;
+    const sideZ = outX;
+    const diagNorm = Math.SQRT1_2;
+    const dirs: ReadonlyArray<readonly [number, number]> = [
+      [outX, outZ],
+      [sideX, sideZ],
+      [-sideX, -sideZ],
+      [(outX + sideX) * diagNorm, (outZ + sideZ) * diagNorm],
+      [(outX - sideX) * diagNorm, (outZ - sideZ) * diagNorm],
+    ];
+
+    // Anchor slot 0 safely at/just outside interactionPoint without clipping into the ride
+    const anchor = building.interactionPoint.clone();
+    anchor.y = 0;
+    const isClearOfRideAndWorld = (x: number, z: number): boolean => {
+      if (this.parkGrid.isSolidBlockedAtWorld(x, z, 0.42)) return false;
+      const pad = 0.45;
+      if (
+        x >= building.boundsMin.x - pad &&
+        x <= building.boundsMax.x + pad &&
+        z >= building.boundsMin.z - pad &&
+        z <= building.boundsMax.z + pad
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    if (!isClearOfRideAndWorld(anchor.x, anchor.z)) {
+      for (let step = 1; step <= 4; step++) {
+        const cx = THREE.MathUtils.clamp(
+          anchor.x + outX * step * 0.55,
+          -PARK_HALF_SIZE + 2.5,
+          PARK_HALF_SIZE - 2.5
+        );
+        const cz = THREE.MathUtils.clamp(
+          anchor.z + outZ * step * 0.55,
+          -PARK_HALF_SIZE + 2.5,
+          PARK_HALF_SIZE - 2.5
+        );
+        if (isClearOfRideAndWorld(cx, cz)) {
+          anchor.set(cx, 0, cz);
+          break;
+        }
+      }
+    }
+
+    const slots: THREE.Vector3[] = [anchor];
+    for (let i = 1; i < slotCount; i++) {
+      const prev = slots[i - 1];
+      let chosen: THREE.Vector3 | null = null;
+      for (const [dx, dz] of dirs) {
+        const cx = THREE.MathUtils.clamp(
+          prev.x + dx * QUEUE_SLOT_SPACING,
+          -PARK_HALF_SIZE + 2.5,
+          PARK_HALF_SIZE - 2.5
+        );
+        const cz = THREE.MathUtils.clamp(
+          prev.z + dz * QUEUE_SLOT_SPACING,
+          -PARK_HALF_SIZE + 2.5,
+          PARK_HALF_SIZE - 2.5
+        );
+        if (isClearOfRideAndWorld(cx, cz)) {
+          // Ensure we don't step back onto an earlier slot
+          let overlapsPrev = false;
+          for (let j = 0; j < slots.length; j++) {
+            const sx = slots[j].x - cx;
+            const sz = slots[j].z - cz;
+            if (sx * sx + sz * sz < 0.72 * 0.72) {
+              overlapsPrev = true;
+              break;
+            }
+          }
+          if (!overlapsPrev) {
+            chosen = new THREE.Vector3(cx, 0, cz);
+            break;
+          }
+        }
+      }
+      if (!chosen) {
+        chosen = new THREE.Vector3(
+          THREE.MathUtils.clamp(prev.x + outX * 0.6, -PARK_HALF_SIZE + 2.5, PARK_HALF_SIZE - 2.5),
+          0,
+          THREE.MathUtils.clamp(prev.z + outZ * 0.6, -PARK_HALF_SIZE + 2.5, PARK_HALF_SIZE - 2.5)
+        );
+      }
+      slots.push(chosen);
+    }
+
+    return slots;
+  }
+
+  private syncRideQueues(seedImmediately: boolean): void {
+    const rides = this.parkGrid.getBuildingsByCategory('ride');
+    const validRideUids = new Set(rides.map((r) => r.uid));
+
+    // Remove queues for demolished rides and release any queued NPCs
+    for (const [uid, record] of this.rideQueues.entries()) {
+      if (!validRideUids.has(uid)) {
+        for (const npcId of record.npcIds) {
+          const npc = this.npcById.get(npcId);
+          if (npc) {
+            npc.queuedBuildingUid = null;
+            npc.queueSlotIndex = -1;
+            if (npc.active && npc.state === 'queuing') {
+              npc.state = 'strolling';
+              this.assignGuestDestination(npc);
+            }
+          }
+        }
+        this.rideQueues.delete(uid);
+      }
+    }
+
+    // Create or refresh slot positions for every placed ride
+    const newlyCreated: AnimatedBuildingInstance[] = [];
+    for (let i = 0; i < rides.length; i++) {
+      const ride = rides[i];
+      const slots = this.computeRideQueueSlots(ride, 6);
+      const existing = this.rideQueues.get(ride.uid);
+      if (existing) {
+        existing.slotPositions = slots;
+        // Prune any invalid or inactive NPC references
+        existing.npcIds = existing.npcIds.filter((id) => {
+          const npc = this.npcById.get(id);
+          return Boolean(npc && npc.active && npc.state === 'queuing' && npc.queuedBuildingUid === ride.uid);
+        });
+        this.reindexQueueRecord(existing);
+      } else {
+        // Alternate 2 & 3 target queue size across rides for natural lively variety
+        const targetSize = i % 2 === 0 ? 3 : 2;
+        this.rideQueues.set(ride.uid, {
+          buildingUid: ride.uid,
+          targetSize,
+          npcIds: [],
+          slotPositions: slots,
+          refillCooldown: 0,
+          autoAdvanceTimer: 16 + Math.random() * 14,
+        });
+        newlyCreated.push(ride);
+      }
+    }
+
+    if (rides.length === 0) return;
+
+    // Collect available active guests not currently queued or leaving
+    const availableGuests = this.npcs.filter(
+      (n) => n.role === 'guest' && n.active && n.state !== 'queuing' && n.state !== 'leaving'
+    );
+    if (availableGuests.length === 0) return;
+
+    if (seedImmediately) {
+      // Distribute guests fairly across all rides in rounds (slot 0, slot 1, slot 2)
+      // Reserve at least 30% of guests strolling if guest pool is tiny
+      const maxSeedTotal =
+        availableGuests.length >= rides.length * 3
+          ? rides.length * 3
+          : Math.max(rides.length, Math.floor(availableGuests.length * 0.72));
+      let seededCount = 0;
+
+      for (let round = 0; round < MAX_RIDE_QUEUE_NPCS && seededCount < maxSeedTotal; round++) {
+        for (const ride of rides) {
+          if (seededCount >= maxSeedTotal || availableGuests.length === 0) break;
+          const record = this.rideQueues.get(ride.uid);
+          if (!record || record.npcIds.length >= record.targetSize) continue;
+
+          // Pick closest available guest to this ride for spatial coherence
+          let bestIdx = 0;
+          let bestDistSq = Infinity;
+          for (let g = 0; g < availableGuests.length; g++) {
+            const candidate = availableGuests[g];
+            const dx = candidate.position.x - ride.interactionPoint.x;
+            const dz = candidate.position.z - ride.interactionPoint.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestIdx = g;
+            }
+          }
+
+          const guest = availableGuests.splice(bestIdx, 1)[0];
+          this.seatGuestInQueue(guest, ride, record, true);
+          seededCount++;
+        }
+      }
+    } else if (newlyCreated.length > 0) {
+      // Newly placed rides invite 2 nearby strolling guests to walk over & line up right away
+      for (const ride of newlyCreated) {
+        const record = this.rideQueues.get(ride.uid);
+        if (!record) continue;
+        let invited = 0;
+        for (let g = availableGuests.length - 1; g >= 0 && invited < 2; g--) {
+          const guest = availableGuests[g];
+          const slotIdx = record.npcIds.length;
+          if (slotIdx >= record.targetSize) break;
+          availableGuests.splice(g, 1);
+          this.seatGuestInQueue(guest, ride, record, false);
+          invited++;
+        }
+      }
+    }
+  }
+
+  private seatGuestInQueue(
+    npc: NPCEntity,
+    ride: AnimatedBuildingInstance,
+    record: RideQueueRecord,
+    snapImmediately: boolean
+  ): void {
+    if (record.npcIds.length >= MAX_RIDE_QUEUE_NPCS) return;
+    if (npc.queuedBuildingUid) {
+      this.removeNpcFromQueue(npc);
+    }
+
+    const slotIdx = record.npcIds.length;
+    record.npcIds.push(npc.id);
+    npc.queuedBuildingUid = ride.uid;
+    npc.queueSlotIndex = slotIdx;
+    npc.targetBuildingUid = ride.uid;
+    npc.targetBuildingCategory = 'ride';
+    npc.state = 'queuing';
+    npc.stateTimer = 0;
+
+    const slotPos = record.slotPositions[slotIdx] ?? ride.interactionPoint;
+    const faceYaw = Math.atan2(
+      ride.worldCenter.x - slotPos.x,
+      ride.worldCenter.z - slotPos.z
+    );
+
+    if (snapImmediately) {
+      npc.position.copy(slotPos);
+      npc.yaw = faceYaw;
+      npc.targetYaw = faceYaw;
+      npc.speed = 0;
+      npc.path = [];
+      npc.pathIndex = 0;
+      npc.rig.group.position.copy(slotPos);
+      npc.rig.group.rotation.y = faceYaw;
+    } else {
+      // Walk smoothly to the back of the ride queue
+      const distSq =
+        (npc.position.x - slotPos.x) ** 2 + (npc.position.z - slotPos.z) ** 2;
+      if (distSq > 25) {
+        const routed = this.navigateToPoint(npc, slotPos, ride);
+        npc.state = 'queuing';
+        if (!routed) {
+          npc.path = [slotPos.clone()];
+          npc.pathIndex = 0;
+        }
+      } else {
+        npc.path = [];
+        npc.pathIndex = 0;
+      }
+      npc.targetYaw = faceYaw;
+    }
+  }
+
+  private removeNpcFromQueue(npc: NPCEntity): void {
+    if (!npc.queuedBuildingUid) return;
+    const record = this.rideQueues.get(npc.queuedBuildingUid);
+    if (record) {
+      const idx = record.npcIds.indexOf(npc.id);
+      if (idx !== -1) {
+        record.npcIds.splice(idx, 1);
+        this.reindexQueueRecord(record);
+      }
+    }
+    npc.queuedBuildingUid = null;
+    npc.queueSlotIndex = -1;
+  }
+
+  private reindexQueueRecord(record: RideQueueRecord): void {
+    for (let i = 0; i < record.npcIds.length; i++) {
+      const queuedNpc = this.npcById.get(record.npcIds[i]);
+      if (queuedNpc) {
+        queuedNpc.queueSlotIndex = i;
+        // Clear long A* path if already near the queue so they glide cleanly 1.15m forward
+        const slotPos = record.slotPositions[i];
+        if (slotPos) {
+          const dSq =
+            (queuedNpc.position.x - slotPos.x) ** 2 +
+            (queuedNpc.position.z - slotPos.z) ** 2;
+          if (dSq < 36) {
+            queuedNpc.path = [];
+            queuedNpc.pathIndex = 0;
+          }
+        }
+      }
+    }
+  }
+
+  private updateRideQueues(
+    dt: number,
+    onRevenue?: (amount: number, source: string) => void
+  ): void {
+    if (this.rideQueues.size === 0) return;
+
+    for (const [uid, record] of this.rideQueues.entries()) {
+      record.refillCooldown = Math.max(0, record.refillCooldown - dt);
+      record.autoAdvanceTimer -= dt;
+
+      const building = this.parkGrid.getBuildingByUid(uid);
+      if (!building) continue;
+
+      // Gently cycle full queues over time so riders board & generate authentic ride revenue
+      if (record.autoAdvanceTimer <= 0) {
+        record.autoAdvanceTimer = 18 + Math.random() * 12;
+        if (record.npcIds.length >= 2) {
+          const frontNpc = this.npcById.get(record.npcIds[0]);
+          const frontSlot = record.slotPositions[0] ?? building.interactionPoint;
+          if (frontNpc && frontNpc.active) {
+            const dSq =
+              (frontNpc.position.x - frontSlot.x) ** 2 +
+              (frontNpc.position.z - frontSlot.z) ** 2;
+            // Only auto-advance once front NPC has physically stood at the gate
+            if (dSq < 0.8 * 0.8) {
+              const def = CATALOG[building.typeId];
+              if (def) {
+                onRevenue?.(def.ticketIncome ?? 14, def.name);
+              }
+              this.advanceRideQueue(uid);
+              record.refillCooldown = 1.5;
+            }
+          }
+        }
+      }
+
+      // Gently refill under-target queues with nearby strolling guests
+      if (record.refillCooldown <= 0 && record.npcIds.length < record.targetSize) {
+        let bestCandidate: NPCEntity | null = null;
+        let bestDistSq = Infinity;
+        for (const npc of this.npcs) {
+          if (
+            npc.role !== 'guest' ||
+            !npc.active ||
+            npc.state !== 'strolling' ||
+            npc.queuedBuildingUid !== null
+          ) {
+            continue;
+          }
+          const dx = npc.position.x - building.interactionPoint.x;
+          const dz = npc.position.z - building.interactionPoint.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestCandidate = npc;
+          }
+        }
+
+        if (bestCandidate) {
+          this.seatGuestInQueue(bestCandidate, building, record, false);
+          record.refillCooldown = 2.5 + Math.random() * 2.0;
+        } else {
+          record.refillCooldown = 3.0;
+        }
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Time-of-Day Dynamic Crowd Scaling (Zero-GC Pooled Guest Activation)
+  // ==========================================================================
+
+  private updateDynamicCrowdScaling(dt: number): void {
+    if (this.maxGuests <= 0) return;
+
+    this.crowdAdjustTimer -= dt;
+    if (this.crowdAdjustTimer > 0) return;
+    this.crowdAdjustTimer = 0.28;
+
+    const targetActive = Math.max(
+      1,
+      Math.min(this.maxGuests, Math.round(this.maxGuests * this.targetGuestRatio))
+    );
+
+    let activeCount = 0;
+    let leavingCount = 0;
+    for (const npc of this.npcs) {
+      if (npc.role === 'guest' && npc.active) {
+        activeCount++;
+        if (npc.state === 'leaving') leavingCount++;
+      }
+    }
+
+    if (activeCount < targetActive) {
+      // If any active guests are currently walking out, invite them to stay first
+      const gap = targetActive - activeCount;
+      let restored = 0;
+      for (const npc of this.npcs) {
+        if (restored >= gap) break;
+        if (npc.role === 'guest' && npc.active && npc.state === 'leaving') {
+          npc.state = 'strolling';
+          this.assignGuestDestination(npc);
+          restored++;
+        }
+      }
+
+      // Activate 1-2 pooled guests right at the front entrance gate
+      const batch = gap > 12 ? 2 : 1;
+      let activated = 0;
+      for (const npc of this.npcs) {
+        if (activated >= batch || activeCount + activated >= targetActive) break;
+        if (npc.role === 'guest' && !npc.active) {
+          this.activateGuestAtEntrance(npc);
+          activated++;
+        }
+      }
+    } else if (activeCount - leavingCount > targetActive) {
+      // Smoothly send 1-2 excess guests toward the front entrance gate to exit
+      const excess = activeCount - leavingCount - targetActive;
+      const batch = excess > 12 ? 2 : 1;
+      for (let b = 0; b < batch; b++) {
+        const candidate = this.pickGuestToLeave();
+        if (!candidate) break;
+        this.sendGuestToExit(candidate);
+      }
+    }
+  }
+
+  private pickGuestToLeave(): NPCEntity | null {
+    let bestNonQueued: NPCEntity | null = null;
+    let bestNonQueuedDistSq = Infinity;
+    let bestQueued: NPCEntity | null = null;
+    let bestQueuedDistSq = Infinity;
+
+    for (const npc of this.npcs) {
+      if (npc.role !== 'guest' || !npc.active || npc.state === 'leaving') continue;
+      const dx = npc.position.x - PARK_ENTRANCE_X;
+      const dz = npc.position.z - PARK_ENTRANCE_Z;
+      const dSq = dx * dx + dz * dz;
+      if (npc.state !== 'queuing') {
+        if (dSq < bestNonQueuedDistSq) {
+          bestNonQueuedDistSq = dSq;
+          bestNonQueued = npc;
+        }
+      } else if (dSq < bestQueuedDistSq) {
+        bestQueuedDistSq = dSq;
+        bestQueued = npc;
+      }
+    }
+
+    return bestNonQueued ?? bestQueued;
+  }
+
+  private sendGuestToExit(npc: NPCEntity): void {
+    if (npc.queuedBuildingUid) {
+      this.removeNpcFromQueue(npc);
+    }
+
+    const exitTarget = new THREE.Vector3(
+      PARK_ENTRANCE_X + (Math.random() - 0.5) * 4.0,
+      0,
+      PARK_ENTRANCE_Z
+    );
+
+    const routed = this.navigateToPoint(npc, exitTarget, null);
+    npc.state = 'leaving';
+    npc.stateTimer = 18.0; // Safety cap if custom build blocks gate path
+    npc.targetBuildingUid = null;
+    npc.targetBuildingCategory = null;
+    if (!routed) {
+      npc.path = [exitTarget];
+      npc.pathIndex = 0;
+    }
+  }
+
+  private activateGuestAtEntrance(npc: NPCEntity): void {
+    const jitterX = (Math.random() - 0.5) * 5.0;
+    const jitterZ = (Math.random() - 0.5) * 2.2;
+    let sx = PARK_ENTRANCE_X + jitterX;
+    let sz = PARK_ENTRANCE_Z + jitterZ;
+    if (this.parkGrid.isSolidBlockedAtWorld(sx, sz, 0.4)) {
+      sx = PARK_ENTRANCE_X;
+      sz = PARK_ENTRANCE_Z;
+      if (this.parkGrid.isSolidBlockedAtWorld(sx, sz, 0.4)) {
+        const fallbackCell = this.getSpawnCell(true);
+        const fallbackPos = gridToWorldCenter(fallbackCell.gx, fallbackCell.gz);
+        sx = fallbackPos.x;
+        sz = fallbackPos.z;
+      }
+    }
+
+    npc.active = true;
+    npc.position.set(sx, 0, sz);
+    npc.yaw = Math.PI; // Facing north (-Z) entering the park
+    npc.targetYaw = Math.PI;
+    npc.speed = 0;
+    npc.state = 'strolling';
+    npc.stateTimer = 0;
+    npc.queuedBuildingUid = null;
+    npc.queueSlotIndex = -1;
+    npc.animAccumDt = 0;
+    npc.rig.group.position.copy(npc.position);
+    npc.rig.group.rotation.y = npc.yaw;
+    npc.rig.group.visible = true;
+
+    if (this.hasCameraPos) {
+      const dx = npc.position.x - this.cameraPos.x;
+      const dy = npc.position.y - this.cameraPos.y;
+      const dz = npc.position.z - this.cameraPos.z;
+      npc.rig.setCastShadow(dx * dx + dy * dy + dz * dz <= SHADOW_DIST_SQ);
+    } else {
+      npc.rig.setCastShadow(true);
+    }
+
+    this.assignGuestDestination(npc);
+  }
+
+  private deactivateGuest(npc: NPCEntity): void {
+    if (npc.queuedBuildingUid) {
+      this.removeNpcFromQueue(npc);
+    }
+    npc.active = false;
+    npc.state = 'strolling';
+    npc.speed = 0;
+    npc.path = [];
+    npc.pathIndex = 0;
+    npc.targetBuildingUid = null;
+    npc.targetBuildingCategory = null;
+    npc.position.set(PARK_ENTRANCE_X, 0, PARK_ENTRANCE_Z);
+    npc.rig.group.position.copy(npc.position);
+    npc.rig.group.visible = false;
+    npc.rig.setCastShadow(false);
+  }
+
+  // ==========================================================================
+  // Camera-Distance Shadow & Limb Animation LOD
+  // ==========================================================================
+
+  private applyCameraShadowLOD(): void {
+    for (const npc of this.npcs) {
+      if (!npc.active) {
+        npc.rig.setCastShadow(false);
+        continue;
+      }
+      const dx = npc.position.x - this.cameraPos.x;
+      const dy = npc.position.y - this.cameraPos.y;
+      const dz = npc.position.z - this.cameraPos.z;
+      npc.rig.setCastShadow(dx * dx + dy * dy + dz * dz <= SHADOW_DIST_SQ);
+    }
+  }
+
+  private animateRigWithLOD(
+    npc: NPCEntity,
+    dt: number,
+    speed: number,
+    elapsed: number,
+    mode: CharacterAnimMode,
+    farFromCamera: boolean
+  ): void {
+    if (!farFromCamera) {
+      const stepDt = npc.animAccumDt > 0 ? npc.animAccumDt + dt : dt;
+      npc.animAccumDt = 0;
+      npc.rig.animate(stepDt, speed, elapsed, mode);
+      return;
+    }
+
+    // Throttle limb updates to every 3rd frame (~20Hz) beyond 42m while keeping position smooth
+    npc.animAccumDt += dt;
+    if ((this.frameCounter + npc.animFrameOffset) % 3 === 0) {
+      npc.rig.animate(npc.animAccumDt, speed, elapsed, mode);
+      npc.animAccumDt = 0;
+    }
   }
 
   // ==========================================================================
@@ -986,8 +1761,11 @@ export class NPCManager {
     return false;
   }
 
-  private assignGuestDestination(npc: NPCEntity): void {
-    const rides = this.parkGrid.getBuildingsByCategory('ride');
+  private assignGuestDestination(npc: NPCEntity, avoidBuildingUid?: string): void {
+    const allRides = this.parkGrid.getBuildingsByCategory('ride');
+    const rides = avoidBuildingUid
+      ? allRides.filter((r) => r.uid !== avoidBuildingUid)
+      : allRides;
     const foods = this.parkGrid.getBuildingsByCategory('food');
     const carnivals = this.parkGrid.getBuildingsByCategory('carnival');
     const scenery = this.parkGrid
@@ -998,7 +1776,12 @@ export class NPCManager {
     let chosen: AnimatedBuildingInstance | null = null;
 
     if (roll < 0.36 && rides.length > 0) {
-      chosen = pick(rides);
+      // Slightly prefer rides whose queues still have room
+      const openRides = rides.filter((r) => {
+        const rec = this.rideQueues.get(r.uid);
+        return !rec || rec.npcIds.length < rec.targetSize;
+      });
+      chosen = openRides.length > 0 ? pick(openRides) : pick(rides);
     } else if (roll < 0.58 && foods.length > 0) {
       chosen = pick(foods);
     } else if (roll < 0.78 && carnivals.length > 0) {
@@ -1138,6 +1921,7 @@ export class NPCManager {
     dt: number,
     elapsed: number,
     mascots: NPCEntity[],
+    farFromCamera: boolean,
     onRevenue?: (amount: number, source: string) => void
   ): void {
     // Check mascot proximity aura
@@ -1162,7 +1946,78 @@ export class NPCManager {
 
     let animMode: CharacterAnimMode = 'idle';
 
-    if (npc.state === 'strolling') {
+    if (npc.state === 'leaving') {
+      npc.stateTimer -= dt;
+      const arrived = this.stepAlongPath(npc, dt);
+      const dGateSq =
+        (npc.position.x - PARK_ENTRANCE_X) ** 2 + (npc.position.z - PARK_ENTRANCE_Z) ** 2;
+      if (arrived || dGateSq < 2.8 * 2.8 || npc.stateTimer <= 0) {
+        this.deactivateGuest(npc);
+        return;
+      }
+      animMode = npc.speed > 0.25 ? 'walk' : 'idle';
+    } else if (npc.state === 'queuing') {
+      const record = npc.queuedBuildingUid ? this.rideQueues.get(npc.queuedBuildingUid) : null;
+      const building = npc.queuedBuildingUid
+        ? this.parkGrid.getBuildingByUid(npc.queuedBuildingUid)
+        : null;
+
+      if (!record || !building) {
+        npc.queuedBuildingUid = null;
+        npc.queueSlotIndex = -1;
+        npc.state = 'strolling';
+        this.assignGuestDestination(npc);
+      } else {
+        const slotIdx = Math.max(0, npc.queueSlotIndex);
+        const slotPos = record.slotPositions[slotIdx] ?? building.interactionPoint;
+
+        if (npc.pathIndex < npc.path.length) {
+          this.stepAlongPath(npc, dt);
+          animMode = npc.speed > 0.25 ? 'walk' : 'idle';
+        } else {
+          const dx = slotPos.x - npc.position.x;
+          const dz = slotPos.z - npc.position.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (dist > 0.14) {
+            const step = Math.min(dist, npc.walkSpeed * 0.9 * dt);
+            npc.position.x += (dx / dist) * step;
+            npc.position.z += (dz / dist) * step;
+            npc.speed = step / Math.max(dt, 0.001);
+            npc.targetYaw = Math.atan2(dx, dz);
+            npc.yaw = lerpAngle(npc.yaw, npc.targetYaw, 1 - Math.exp(-10 * dt));
+            npc.rig.group.position.copy(npc.position);
+            npc.rig.group.rotation.y = npc.yaw;
+            animMode = 'walk';
+          } else {
+            npc.speed = 0;
+            // Face the ride entrance cleanly while idling/chatting in line
+            const faceYaw = Math.atan2(
+              building.worldCenter.x - npc.position.x,
+              building.worldCenter.z - npc.position.z
+            );
+            const chatSway = Math.sin(elapsed * 0.55 + npc.laneOffset * 4) * 0.16;
+            npc.targetYaw = faceYaw + chatSway;
+            npc.yaw = lerpAngle(npc.yaw, npc.targetYaw, 1 - Math.exp(-7 * dt));
+            npc.rig.group.rotation.y = npc.yaw;
+
+            if (nearMascot && nearMascot.state === 'dancing') {
+              animMode = 'wave';
+            } else if (
+              npc.eatTimer > 0 &&
+              npc.rig.getHeldItem() !== 'none' &&
+              npc.rig.getHeldItem() !== 'balloon'
+            ) {
+              animMode = 'eat';
+            } else if (Math.sin(elapsed * 0.65 + npc.laneOffset * 5) > 0.88) {
+              animMode = 'wave';
+            } else {
+              animMode = 'idle';
+            }
+          }
+        }
+      }
+    } else if (npc.state === 'strolling') {
       const arrived = this.stepAlongPath(npc, dt);
       animMode = npc.speed > 0.25 ? 'walk' : 'idle';
 
@@ -1199,19 +2054,28 @@ export class NPCManager {
       }
     }
 
-    npc.rig.animate(dt, npc.speed, elapsed, animMode);
+    this.animateRigWithLOD(npc, dt, npc.speed, elapsed, animMode, farFromCamera);
   }
 
   private onGuestArrived(
     npc: NPCEntity,
     onRevenue?: (amount: number, source: string) => void
   ): void {
+    const building = npc.targetBuildingUid
+      ? this.parkGrid.getBuildingByUid(npc.targetBuildingUid)
+      : null;
+
+    // If arriving at a ride whose queue has an open slot, step right into the back of the line!
+    if (building && CATALOG[building.typeId]?.category === 'ride') {
+      const record = this.rideQueues.get(building.uid);
+      if (record && record.npcIds.length < MAX_RIDE_QUEUE_NPCS && record.refillCooldown <= 0) {
+        this.seatGuestInQueue(npc, building, record, false);
+        return;
+      }
+    }
+
     npc.state = 'visiting';
     npc.stateTimer = 3.5 + Math.random() * 5.0;
-
-    const building = npc.targetBuildingUid
-      ? this.parkGrid.getAllBuildings().find((b) => b.uid === npc.targetBuildingUid) ?? null
-      : null;
 
     if (building) {
       npc.targetYaw = Math.atan2(
@@ -1266,7 +2130,12 @@ export class NPCManager {
     }
   }
 
-  private updateVendor(npc: NPCEntity, dt: number, elapsed: number): void {
+  private updateVendor(
+    npc: NPCEntity,
+    dt: number,
+    elapsed: number,
+    farFromCamera: boolean
+  ): void {
     npc.stateTimer -= dt;
     if (npc.stateTimer <= 0) {
       npc.stateTimer = 2.6 + Math.random() * 4.5;
@@ -1296,10 +2165,15 @@ export class NPCManager {
         ? 'work'
         : 'idle';
 
-    npc.rig.animate(dt, 0, elapsed, mode);
+    this.animateRigWithLOD(npc, dt, 0, elapsed, mode, farFromCamera);
   }
 
-  private updateMechanic(npc: NPCEntity, dt: number, elapsed: number): void {
+  private updateMechanic(
+    npc: NPCEntity,
+    dt: number,
+    elapsed: number,
+    farFromCamera: boolean
+  ): void {
     let mode: CharacterAnimMode = 'idle';
 
     if (npc.state === 'strolling') {
@@ -1309,7 +2183,7 @@ export class NPCManager {
         npc.state = 'working';
         npc.stateTimer = 4.5 + Math.random() * 4.0;
         const b = npc.targetBuildingUid
-          ? this.parkGrid.getAllBuildings().find((x) => x.uid === npc.targetBuildingUid)
+          ? this.parkGrid.getBuildingByUid(npc.targetBuildingUid)
           : null;
         if (b) {
           npc.targetYaw = Math.atan2(
@@ -1341,10 +2215,15 @@ export class NPCManager {
       }
     }
 
-    npc.rig.animate(dt, npc.speed, elapsed, mode);
+    this.animateRigWithLOD(npc, dt, npc.speed, elapsed, mode, farFromCamera);
   }
 
-  private updateJanitor(npc: NPCEntity, dt: number, elapsed: number): void {
+  private updateJanitor(
+    npc: NPCEntity,
+    dt: number,
+    elapsed: number,
+    farFromCamera: boolean
+  ): void {
     let mode: CharacterAnimMode = 'idle';
 
     if (npc.state === 'strolling') {
@@ -1375,10 +2254,15 @@ export class NPCManager {
       }
     }
 
-    npc.rig.animate(dt, npc.speed, elapsed, mode);
+    this.animateRigWithLOD(npc, dt, npc.speed, elapsed, mode, farFromCamera);
   }
 
-  private updateMascot(npc: NPCEntity, dt: number, elapsed: number): void {
+  private updateMascot(
+    npc: NPCEntity,
+    dt: number,
+    elapsed: number,
+    farFromCamera: boolean
+  ): void {
     let mode: CharacterAnimMode = 'dance';
 
     if (npc.state === 'strolling') {
@@ -1404,7 +2288,7 @@ export class NPCManager {
       }
     }
 
-    npc.rig.animate(dt, npc.speed, elapsed, mode);
+    this.animateRigWithLOD(npc, dt, npc.speed, elapsed, mode, farFromCamera);
   }
 
   // ==========================================================================
@@ -1414,6 +2298,7 @@ export class NPCManager {
   private rebuildSpatialGrid(): void {
     this.spatialGrid.clear();
     for (const npc of this.npcs) {
+      if (!npc.active) continue;
       const bx = Math.floor(npc.position.x / 2.5);
       const bz = Math.floor(npc.position.z / 2.5);
       const key = `${bx},${bz}`;
@@ -1454,6 +2339,7 @@ export class NPCManager {
         if (!bucket) continue;
         for (const other of bucket) {
           if (other === npc || other.role === 'vendor') continue;
+          if (npc.state === 'queuing' && other.state === 'queuing') continue;
           const ox = npc.position.x - other.position.x;
           const oz = npc.position.z - other.position.z;
           const dSq = ox * ox + oz * oz;
@@ -1603,12 +2489,12 @@ export class NPCManager {
       if (npc.mascotVariant === 'bear') {
         return pick([
           '*Big fuzzy high-five!* Welcome to Solar Coast — this sunset is pure magic!',
-          '*Happy bear dance!* Have you tried riding the Hyperion Coaster yet?',
+          '*Happy bear dance!* Have you tried riding Gold Rush Timber yet?',
           '*Waves enthusiastically!* Grab a Sunset Gelato and win some carnival tickets!',
         ]);
       }
       return pick([
-        '*Cosmic dino roar & groove!* Ready to soar on the Sky Drop Tower, explorer?!',
+        '*Cosmic dino roar & groove!* Ready to soar on Skyfall Plunge, explorer?!',
         '*Wags tail happily!* Astro Dino gives this park 10 out of 10 stars!',
         '*Strikes a heroic pose!* Don’t forget to check out the Grand Prize Exchange!',
       ]);
@@ -1618,7 +2504,7 @@ export class NPCManager {
       return pick([
         'Just finished inspecting the coaster track and launch brakes — running silky smooth!',
         'All rides are tuned to peak thrill and 100% safety clearance on my watch.',
-        'Love hearing the crowd cheer on the Sunset Ferris Wheel. Best job on the coast!',
+        'Love hearing the crowd cheer on the Silicon Bay Wheel. Best job on the coast!',
       ]);
     }
 
@@ -1632,11 +2518,11 @@ export class NPCManager {
 
     if (npc.role === 'vendor') {
       const building = npc.vendorBuildingUid
-        ? this.parkGrid.getAllBuildings().find((b) => b.uid === npc.vendorBuildingUid)
+        ? this.parkGrid.getBuildingByUid(npc.vendorBuildingUid)
         : null;
       const def = building ? CATALOG[building.typeId] : null;
       if (def?.isPrizeBooth) {
-        return 'Step up to the Grand Prize Exchange! Trade carnival tickets for Golden Crowns, Neon Shades, and Turbo Sneakers!';
+        return 'Step up to the Grand Prize Exchange! Trade carnival tickets for VIP Capes, Synthwave Headphones, and Golden Crowns!';
       }
       if (def?.category === 'carnival') {
         return `Step right up to ${def.name}! Test your aim and stack big carnival ticket combos!`;
@@ -1648,6 +2534,14 @@ export class NPCManager {
     }
 
     // Guest contextual lines
+    if (npc.state === 'queuing' && npc.queuedBuildingUid) {
+      const ride = this.parkGrid.getBuildingByUid(npc.queuedBuildingUid);
+      const def = ride ? CATALOG[ride.typeId] : null;
+      if (def) {
+        return `Waiting in line for ${def.name} — this queue is moving fast and the thrill is totally worth it!`;
+      }
+    }
+
     const held = npc.rig.getHeldItem();
     if (held === 'burger' || held === 'fries') {
       return 'This Vice Burger & Fries combo is unreal — best theme park food ever!';
@@ -1663,7 +2557,7 @@ export class NPCManager {
     }
 
     const building = npc.targetBuildingUid
-      ? this.parkGrid.getAllBuildings().find((b) => b.uid === npc.targetBuildingUid)
+      ? this.parkGrid.getBuildingByUid(npc.targetBuildingUid)
       : null;
     if (building) {
       const def = CATALOG[building.typeId];
@@ -1674,7 +2568,7 @@ export class NPCManager {
 
     return pick([
       'This park has total Vice Coast vibes — the neon lights at golden hour look incredible!',
-      'We rode the Starlight Carousel twice already and now we are hitting the Ferris Wheel!',
+      'We rode Grand Columbia twice already and now we are hitting the Silicon Bay Wheel!',
       'Have you seen Sunny Bear and Astro Dino dancing by the Grand Plaza Fountain? Love it!',
       'Every corner of this boardwalk is buzzing — five stars from our whole crew!',
     ]);

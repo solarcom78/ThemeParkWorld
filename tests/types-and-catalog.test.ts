@@ -52,12 +52,24 @@ describe('Building, Food, and Prize Catalog Integrity', () => {
     }
   });
 
-  it('marks all 9 Great America rides as rideable with ticket income', () => {
+  it('marks all 9 signature rides as rideable with trademark-safe names, ticket income, and themed zones', () => {
     const rides = CATALOG_LIST.filter((c) => c.category === 'ride');
     expect(rides.length).toBe(9);
+    const forbiddenNames = new Set([
+      'Gold Striker',
+      'Flight Deck',
+      'RailBlazer',
+      'The Demon',
+      'Carousel Columbia',
+      'Drop Tower: Scream Zone',
+      'Star Tower',
+      'Great America',
+    ]);
     for (const r of rides) {
       expect(r.isRideable).toBe(true);
       expect(r.ticketIncome).toBeGreaterThan(0);
+      expect(r.zone).toBeDefined();
+      expect(forbiddenNames.has(r.name)).toBe(false);
     }
   });
 
@@ -75,7 +87,7 @@ describe('Building, Food, and Prize Catalog Integrity', () => {
     }
   });
 
-  it('equips carnival booths with playable mini-games and prize booth with wearable prizes', () => {
+  it('equips carnival booths with playable mini-games and prize booth with all 12 wearable prizes', () => {
     const carnival = CATALOG_LIST.filter((c) => c.category === 'carnival');
     expect(carnival.length).toBe(4);
     const games = carnival.filter((c) => c.carnivalGame);
@@ -87,9 +99,13 @@ describe('Building, Food, and Prize Catalog Integrity', () => {
     const prizeBooths = carnival.filter((c) => c.isPrizeBooth);
     expect(prizeBooths.length).toBe(1);
 
-    expect(PRIZE_CATALOG.length).toBe(5);
+    expect(PRIZE_CATALOG.length).toBe(12);
+    const prizeIds = new Set(PRIZE_CATALOG.map((p) => p.id));
+    expect(prizeIds.size).toBe(12);
     for (const prize of PRIZE_CATALOG) {
       expect(prize.ticketCost).toBeGreaterThan(0);
+      expect(prize.accentColor).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(prize.description.length).toBeGreaterThan(8);
     }
   });
 });

@@ -52,6 +52,11 @@ function createMockCanvas2DContext(canvas: HTMLCanvasElement): CanvasRenderingCo
     createLinearGradient: () => grad,
     createRadialGradient: () => grad,
     createPattern: () => ({}),
+    createImageData: (w: number, h: number) => ({
+      data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
+      width: w,
+      height: h,
+    }),
     getImageData: (_x: number, _y: number, w: number, h: number) => ({
       data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
       width: w,

@@ -108,12 +108,21 @@ export class PlayController {
 
   // Input state
   private readonly keysDown = new Set<string>();
+  private virtualMoveX = 0;
+  private virtualMoveZ = 0;
+  private virtualSprint = false;
+  private virtualJumpQueued = false;
   private isDragLooking = false;
   private pointerDownX = 0;
   private pointerDownY = 0;
   private lastMouseX = 0;
   private lastMouseY = 0;
   private dragMovedPixels = 0;
+
+  // Ride queue standing state
+  private queueStandPos: THREE.Vector3 | null = null;
+  private queueLookAtPos: THREE.Vector3 | null = null;
+  private onLeaveQueue: (() => void) | null = null;
 
   // Reusable scratch vectors to avoid per-frame allocations
   private readonly tmpVecA = new THREE.Vector3();
@@ -142,6 +151,12 @@ export class PlayController {
 
     if (!active) {
       this.keysDown.clear();
+      this.virtualMoveX = 0;
+      this.virtualMoveZ = 0;
+      this.virtualSprint = false;
+      this.virtualJumpQueued = false;
+      this.queueStandPos = null;
+      this.queueLookAtPos = null;
       this.isDragLooking = false;
       this.releasePointerLock();
       this.rig.group.visible = false;
@@ -156,9 +171,54 @@ export class PlayController {
     this.isPaused = paused;
     if (paused) {
       this.keysDown.clear();
+      this.virtualMoveX = 0;
+      this.virtualMoveZ = 0;
+      this.virtualJumpQueued = false;
       this.isDragLooking = false;
       this.releasePointerLock();
     }
+  }
+
+  public setVirtualMoveInput(x: number, z: number): void {
+    const safeX = Number.isFinite(x) ? THREE.MathUtils.clamp(x, -1, 1) : 0;
+    const safeZ = Number.isFinite(z) ? THREE.MathUtils.clamp(z, -1, 1) : 0;
+    this.virtualMoveX = Math.abs(safeX) < 0.02 ? 0 : safeX;
+    this.virtualMoveZ = Math.abs(safeZ) < 0.02 ? 0 : safeZ;
+  }
+
+  public setVirtualSprint(active: boolean): void {
+    this.virtualSprint = Boolean(active);
+  }
+
+  public triggerJump(): void {
+    if (!this.isActive || this.isPaused || this.ridingBuilding) return;
+    this.virtualJumpQueued = true;
+  }
+
+  public applyTouchLook(dx: number, dy: number): void {
+    if (!this.isActive || this.isPaused) return;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    const clampedDx = THREE.MathUtils.clamp(dx, -180, 180);
+    const clampedDy = THREE.MathUtils.clamp(dy, -180, 180);
+    this.applyLookDelta(clampedDx, clampedDy);
+  }
+
+  public setQueueStand(standPos: THREE.Vector3 | null, lookAtPos?: THREE.Vector3): void {
+    if (!standPos) {
+      this.queueStandPos = null;
+      this.queueLookAtPos = null;
+      return;
+    }
+    this.queueStandPos = new THREE.Vector3(
+      THREE.MathUtils.clamp(standPos.x, -(PARK_HALF_SIZE - 2), PARK_HALF_SIZE - 2),
+      0,
+      THREE.MathUtils.clamp(standPos.z, -(PARK_HALF_SIZE - 2), PARK_HALF_SIZE - 2)
+    );
+    this.queueLookAtPos = lookAtPos ? lookAtPos.clone() : null;
+  }
+
+  public setOnLeaveQueue(cb: (() => void) | null): void {
+    this.onLeaveQueue = cb;
   }
 
   public getPosition(): THREE.Vector3 {
@@ -196,6 +256,10 @@ export class PlayController {
     this.eatAnimTimer = 2.2;
   }
 
+  public isEating(): boolean {
+    return this.eatAnimTimer > 0;
+  }
+
   public setEquippedPrizes(prizes: WearablePrizeId[]): void {
     this.equippedPrizes = [...prizes];
     this.rig.setEquippedPrizes(this.equippedPrizes);
@@ -205,6 +269,8 @@ export class PlayController {
     if (this.ridingBuilding) {
       this.exitRide();
     }
+    this.queueStandPos = null;
+    this.queueLookAtPos = null;
     this.position.set(
       THREE.MathUtils.clamp(pos.x, -60, 60),
       0,
@@ -228,6 +294,9 @@ export class PlayController {
 
   public boardRide(building: AnimatedBuildingInstance): void {
     if (!building.getSeatTransform) return;
+
+    this.queueStandPos = null;
+    this.queueLookAtPos = null;
 
     this.rideExitPos.copy(building.interactionPoint);
     this.rideExitPos.y = 0;
@@ -408,21 +477,49 @@ export class PlayController {
   }
 
   private updateWalking(dt: number, elapsed: number, parkGrid: ParkGrid): void {
-    let inputForward = 0;
-    let inputRight = 0;
+    let kbForward = 0;
+    let kbRight = 0;
     let wantsSprint = false;
     let wantsJump = false;
 
     if (!this.isPaused) {
-      if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) inputForward += 1;
-      if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) inputForward -= 1;
-      if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) inputRight += 1;
-      if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) inputRight -= 1;
-      wantsSprint = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
-      wantsJump = this.keysDown.has('Space');
+      if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) kbForward += 1;
+      if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) kbForward -= 1;
+      if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) kbRight += 1;
+      if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) kbRight -= 1;
+      wantsSprint =
+        this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight') || this.virtualSprint;
+      wantsJump = this.keysDown.has('Space') || this.virtualJumpQueued;
+    }
+    this.virtualJumpQueued = false;
+
+    const virtualMag = Math.hypot(this.virtualMoveX, this.virtualMoveZ);
+
+    // Ride queue standing: gently glide into queue spot facing the ride;
+    // pressing WASD/arrows or pushing virtual stick > 0.25 leaves the queue automatically.
+    if (this.queueStandPos) {
+      const wantsToLeaveQueue =
+        !this.isPaused && (kbForward !== 0 || kbRight !== 0 || virtualMag > 0.25);
+
+      if (wantsToLeaveQueue) {
+        this.queueStandPos = null;
+        this.queueLookAtPos = null;
+        this.onLeaveQueue?.();
+      } else {
+        this.updateQueueStanding(dt, elapsed);
+        return;
+      }
     }
 
-    const isMoving = inputForward !== 0 || inputRight !== 0;
+    let inputForward = 0;
+    let inputRight = 0;
+    if (!this.isPaused) {
+      inputForward = THREE.MathUtils.clamp(kbForward + this.virtualMoveZ, -1, 1);
+      inputRight = THREE.MathUtils.clamp(kbRight + this.virtualMoveX, -1, 1);
+    }
+
+    const inputMagnitude = Math.min(1, Math.hypot(inputForward, inputRight));
+    const isMoving = inputMagnitude > 0.05;
 
     // Stamina & sprint exhaustion logic
     if (this.sprintExhausted && this.stamina >= 18) {
@@ -449,7 +546,9 @@ export class PlayController {
     // Compute world-space movement vector relative to camera yaw
     const hasSpeedSneakers = this.equippedPrizes.includes('speed_sneakers');
     const speedMult = hasSpeedSneakers ? SPEED_SNEAKERS_MULTIPLIER : 1.0;
-    const targetSpeed = isMoving ? (isSprinting ? SPRINT_SPEED : WALK_SPEED) * speedMult : 0;
+    const targetSpeed = isMoving
+      ? (isSprinting ? SPRINT_SPEED : WALK_SPEED) * speedMult * inputMagnitude
+      : 0;
 
     const speedLerp = 1 - Math.exp(-14 * dt);
     this.currentSpeed = THREE.MathUtils.lerp(this.currentSpeed, targetSpeed, speedLerp);
@@ -546,6 +645,85 @@ export class PlayController {
     const targetFov = isSprinting ? SPRINT_FOV : BASE_FOV;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-7 * dt));
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private updateQueueStanding(dt: number, elapsed: number): void {
+    const targetPos = this.queueStandPos;
+    if (!targetPos) return;
+
+    // Gentle idle stamina recovery while waiting in line
+    const energyRegenScale = 0.55 + (this.energy / 100) * 0.45;
+    this.stamina = Math.min(100, this.stamina + 30 * energyRegenScale * dt);
+    if (this.sprintExhausted && this.stamina >= 18) {
+      this.sprintExhausted = false;
+    }
+
+    // Slide smoothly into the assigned queue spot
+    const prevX = this.position.x;
+    const prevZ = this.position.z;
+    const dxToSpot = targetPos.x - prevX;
+    const dzToSpot = targetPos.z - prevZ;
+    const distToSpot = Math.hypot(dxToSpot, dzToSpot);
+
+    const slideAlpha = 1 - Math.exp(-6.5 * dt);
+    if (distToSpot > 0.02) {
+      this.position.x = THREE.MathUtils.lerp(prevX, targetPos.x, slideAlpha);
+      this.position.z = THREE.MathUtils.lerp(prevZ, targetPos.z, slideAlpha);
+    } else {
+      this.position.x = targetPos.x;
+      this.position.z = targetPos.z;
+    }
+
+    const movedDist = Math.hypot(this.position.x - prevX, this.position.z - prevZ);
+    const instSpeed = dt > 0.0001 ? Math.min(WALK_SPEED, movedDist / dt) : 0;
+    this.currentSpeed = THREE.MathUtils.lerp(this.currentSpeed, instSpeed, 1 - Math.exp(-12 * dt));
+
+    // Turn smoothly toward travel direction while stepping forward, then face the ride
+    if (distToSpot > 0.25) {
+      const moveYaw = Math.atan2(dxToSpot, dzToSpot);
+      const yawDiff = shortestAngleDiff(this.characterYaw, moveYaw);
+      this.characterYaw += yawDiff * (1 - Math.exp(-10 * dt));
+    } else if (this.queueLookAtPos) {
+      const lookDx = this.queueLookAtPos.x - this.position.x;
+      const lookDz = this.queueLookAtPos.z - this.position.z;
+      if (lookDx * lookDx + lookDz * lookDz > 0.001) {
+        const lookYaw = Math.atan2(lookDx, lookDz);
+        const yawDiff = shortestAngleDiff(this.characterYaw, lookYaw);
+        this.characterYaw += yawDiff * (1 - Math.exp(-8 * dt));
+      }
+    }
+
+    // Settle gracefully to ground if mid-air
+    if (!this.isGrounded || this.velocityY !== 0) {
+      this.velocityY -= GRAVITY * dt;
+      this.position.y += this.velocityY * dt;
+      if (this.position.y <= 0) {
+        this.position.y = 0;
+        this.velocityY = 0;
+        this.isGrounded = true;
+      }
+    }
+
+    this.rig.group.visible = this.isActive;
+    this.rig.group.position.copy(this.position);
+    this.rig.group.rotation.set(0, this.characterYaw, 0);
+
+    let animMode: CharacterAnimMode = 'idle';
+    if (!this.isGrounded) {
+      animMode = 'jump';
+    } else if (this.currentSpeed > 0.35) {
+      animMode = 'walk';
+    } else if (this.eatAnimTimer > 0) {
+      animMode = 'eat';
+    }
+
+    this.rig.animate(dt, this.currentSpeed, elapsed, animMode);
+
+    // Restore base FOV while queuing
+    if (Math.abs(this.camera.fov - BASE_FOV) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, BASE_FOV, 1 - Math.exp(-7 * dt));
       this.camera.updateProjectionMatrix();
     }
   }

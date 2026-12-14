@@ -25,6 +25,12 @@ function normalizeAngleDeg(deg: number): number {
   return a;
 }
 
+function shortestAngleRad(from: number, to: number): number {
+  let diff = ((to - from + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -36,6 +42,7 @@ export class BuildCameraController {
   private readonly domElement: HTMLElement;
 
   private isActive = true;
+  private allowSingleFingerPan = true;
   private readonly target: SixAxisState = { ...DEFAULT_HERO_STATE };
   private readonly current: SixAxisState = { ...DEFAULT_HERO_STATE };
 
@@ -45,6 +52,15 @@ export class BuildCameraController {
   private dragMode: 'none' | 'orbit' | 'pitchRoll' = 'none';
   private lastMouseX = 0;
   private lastMouseY = 0;
+
+  // Touchscreen gesture state
+  private touchMode: 'none' | 'pan' | 'pinchOrbit' = 'none';
+  private lastTouchX = 0;
+  private lastTouchY = 0;
+  private lastPinchDist = 0;
+  private lastPinchAngle = 0;
+  private lastTwoCenterX = 0;
+  private lastTwoCenterY = 0;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
@@ -64,9 +80,17 @@ export class BuildCameraController {
       this.keysDown.clear();
       this.shiftHeld = false;
       this.dragMode = 'none';
+      this.touchMode = 'none';
     } else {
       // Snap camera immediately on entering Build Mode so there's no jarring jump
       this.applyCameraTransform();
+    }
+  }
+
+  public setAllowSingleFingerPan(allow: boolean): void {
+    this.allowSingleFingerPan = Boolean(allow);
+    if (!this.allowSingleFingerPan && this.touchMode === 'pan') {
+      this.touchMode = 'none';
     }
   }
 
@@ -185,6 +209,10 @@ export class BuildCameraController {
     this.domElement.removeEventListener('mousedown', this.onMouseDown);
     this.domElement.removeEventListener('wheel', this.onWheel);
     this.domElement.removeEventListener('contextmenu', this.onContextMenu);
+    this.domElement.removeEventListener('touchstart', this.onTouchStart);
+    this.domElement.removeEventListener('touchmove', this.onTouchMove);
+    this.domElement.removeEventListener('touchend', this.onTouchEnd);
+    this.domElement.removeEventListener('touchcancel', this.onTouchCancel);
   }
 
   private processKeyboardInput(dt: number): void {
@@ -301,6 +329,10 @@ export class BuildCameraController {
     this.domElement.addEventListener('mousedown', this.onMouseDown);
     this.domElement.addEventListener('wheel', this.onWheel, { passive: false });
     this.domElement.addEventListener('contextmenu', this.onContextMenu);
+    this.domElement.addEventListener('touchstart', this.onTouchStart, { passive: false });
+    this.domElement.addEventListener('touchmove', this.onTouchMove, { passive: false });
+    this.domElement.addEventListener('touchend', this.onTouchEnd, { passive: false });
+    this.domElement.addEventListener('touchcancel', this.onTouchCancel, { passive: false });
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -325,6 +357,7 @@ export class BuildCameraController {
     this.keysDown.clear();
     this.shiftHeld = false;
     this.dragMode = 'none';
+    this.touchMode = 'none';
   };
 
   private readonly onMouseDown = (e: MouseEvent): void => {
@@ -391,5 +424,129 @@ export class BuildCameraController {
     if (this.isActive) {
       e.preventDefault();
     }
+  };
+
+  private initTwoFingerGesture(t0: Touch, t1: Touch): void {
+    this.touchMode = 'pinchOrbit';
+    this.lastPinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    this.lastPinchAngle = Math.atan2(t1.clientY - t0.clientY, t1.clientX - t0.clientX);
+    this.lastTwoCenterX = (t0.clientX + t1.clientX) * 0.5;
+    this.lastTwoCenterY = (t0.clientY + t1.clientY) * 0.5;
+  }
+
+  private readonly onTouchStart = (e: TouchEvent): void => {
+    if (!this.isActive) return;
+
+    if (e.touches.length >= 2) {
+      e.preventDefault();
+      this.initTwoFingerGesture(e.touches[0], e.touches[1]);
+    } else if (e.touches.length === 1 && this.allowSingleFingerPan) {
+      this.touchMode = 'pan';
+      this.lastTouchX = e.touches[0].clientX;
+      this.lastTouchY = e.touches[0].clientY;
+    } else {
+      this.touchMode = 'none';
+    }
+  };
+
+  private readonly onTouchMove = (e: TouchEvent): void => {
+    if (!this.isActive) return;
+
+    if (e.touches.length >= 2) {
+      e.preventDefault();
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+
+      if (this.touchMode !== 'pinchOrbit') {
+        this.initTwoFingerGesture(t0, t1);
+        return;
+      }
+
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      const angle = Math.atan2(t1.clientY - t0.clientY, t1.clientX - t0.clientX);
+      const centerX = (t0.clientX + t1.clientX) * 0.5;
+      const centerY = (t0.clientY + t1.clientY) * 0.5;
+
+      // 2-finger pinch zooms camera altitude Y (14..115)
+      const distDelta = dist - this.lastPinchDist;
+      const zoomScale = 0.14 + this.target.y * 0.0032;
+      this.target.y = THREE.MathUtils.clamp(
+        this.target.y - distDelta * zoomScale,
+        MIN_ALTITUDE,
+        MAX_ALTITUDE
+      );
+
+      // 2-finger drag & twist orbits Yaw and tilts Pitch (16°..89°)
+      const dxCenter = centerX - this.lastTwoCenterX;
+      const dyCenter = centerY - this.lastTwoCenterY;
+      const angleDeltaDeg = THREE.MathUtils.radToDeg(shortestAngleRad(this.lastPinchAngle, angle));
+
+      this.target.yawDeg = normalizeAngleDeg(
+        this.target.yawDeg - dxCenter * 0.3 - angleDeltaDeg * 0.75
+      );
+      this.target.pitchDeg = THREE.MathUtils.clamp(
+        this.target.pitchDeg + dyCenter * 0.28,
+        MIN_PITCH_DEG,
+        MAX_PITCH_DEG
+      );
+
+      this.lastPinchDist = dist;
+      this.lastPinchAngle = angle;
+      this.lastTwoCenterX = centerX;
+      this.lastTwoCenterY = centerY;
+      return;
+    }
+
+    if (e.touches.length === 1 && this.allowSingleFingerPan && this.touchMode === 'pan') {
+      e.preventDefault();
+      const t = e.touches[0];
+      const dx = t.clientX - this.lastTouchX;
+      const dy = t.clientY - this.lastTouchY;
+      this.lastTouchX = t.clientX;
+      this.lastTouchY = t.clientY;
+
+      // Smoothly pan X & Z along camera yaw
+      const yawRad = THREE.MathUtils.degToRad(this.current.yawDeg);
+      const fwdX = -Math.sin(yawRad);
+      const fwdZ = -Math.cos(yawRad);
+      const rightX = Math.cos(yawRad);
+      const rightZ = -Math.sin(yawRad);
+
+      const panScale = 0.045 + this.current.y * 0.0022;
+      const moveForward = dy * panScale;
+      const moveRight = -dx * panScale;
+
+      this.target.x = THREE.MathUtils.clamp(
+        this.target.x + fwdX * moveForward + rightX * moveRight,
+        -MAX_PAN_EXTENT,
+        MAX_PAN_EXTENT
+      );
+      this.target.z = THREE.MathUtils.clamp(
+        this.target.z + fwdZ * moveForward + rightZ * moveRight,
+        -MAX_PAN_EXTENT,
+        MAX_PAN_EXTENT
+      );
+    }
+  };
+
+  private readonly onTouchEnd = (e: TouchEvent): void => {
+    if (!this.isActive) {
+      this.touchMode = 'none';
+      return;
+    }
+
+    if (e.touches.length >= 2) {
+      this.initTwoFingerGesture(e.touches[0], e.touches[1]);
+    } else if (e.touches.length === 1 && this.allowSingleFingerPan) {
+      this.touchMode = 'pan';
+      this.lastTouchX = e.touches[0].clientX;
+      this.lastTouchY = e.touches[0].clientY;
+    } else {
+      this.touchMode = 'none';
+    }
+  };
+
+  private readonly onTouchCancel = (): void => {
+    this.touchMode = 'none';
   };
 }
