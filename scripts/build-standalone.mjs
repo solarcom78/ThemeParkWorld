@@ -36,6 +36,11 @@ html = html.replace(/<\/body>/i, () => `    <script>\n${iife}\n    </script>\n  
 const outPath = path.join(root, 'ThemeParkWorld.html');
 fs.writeFileSync(outPath, html, 'utf8');
 
+const docsDir = path.join(root, 'docs');
+fs.mkdirSync(docsDir, { recursive: true });
+const docsOutPath = path.join(docsDir, 'index.html');
+fs.writeFileSync(docsOutPath, html, 'utf8');
+
 // Verify extracted script parses cleanly with zero corruption
 const verifyHtml = fs.readFileSync(outPath, 'utf8');
 const match = verifyHtml.match(/<script>\n([\s\S]*?)\n    <\/script>/);
@@ -44,4 +49,6 @@ if (!match) {
 }
 new Function(match[1]);
 
-console.log(`Built verified standalone HTML: ${outPath} (${fs.statSync(outPath).size} bytes)`);
+console.log(
+  `Built verified standalone HTML: ${outPath} & ${docsOutPath} (${fs.statSync(outPath).size} bytes)`
+);
